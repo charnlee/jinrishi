@@ -1,0 +1,75 @@
+{
+	"schemaVersion": 1,
+	"source": {
+		"commit": "ffcf01d89e444775d35d7979fb7d33145ef83382",
+		"dirty": true
+	},
+	"packages": [
+		{
+			"name": "@earendil-works/chord",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-chord-1.9.0-71802daf6a36.tgz",
+			"integrity": "sha512-cYAtr2o2kIr+qA3w0XXvQCuzFgVGm4SvA12eIQJjkItNB1f2AagWc/+oU+q2UzzjoAaKrx1wI2+t18R/M742Wg=="
+		},
+		{
+			"name": "@earendil-works/pi-agent-core",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-agent-core-1.9.0-c77a487e0ffd.tgz",
+			"integrity": "sha512-x3pIfg/9uiwUxHRHCNlMh7FDn8h7MifxPXHwpuevmzt1mRPw9atSSOOdk/z7CAoJny7/FPTpC5vYg6/D1UoZew=="
+		},
+		{
+			"name": "@earendil-works/pi-ai",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-ai-1.9.0-147110899965.tgz",
+			"integrity": "sha512-FHEQiZllvuNEE8QYVGQDqn1SyqOF2zrQMTtVm/tfmcjX9UGf3EE/Ct+HLwfeEi2BkZZKhRoFT4f6Bje5mfOBrQ=="
+		},
+		{
+			"name": "@earendil-works/pi-codemode",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-codemode-1.9.0-e92581824cde.tgz",
+			"integrity": "sha512-6SWBgkzeUNurL7zSVl2zimcPXMJB//SdixJZJdB/eE7vwviw/I8mKyFepgi1lq3HU65SFC+6/QybI0HsqpSnXg=="
+		},
+		{
+			"name": "@earendil-works/pi-coding-agent",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-coding-agent-1.9.0-487f28c027df.tgz",
+			"integrity": "sha512-SH8owCff4OSWpLg/td81HP3yZf7uJfs5xgmRIbEP/9ERO3Kovl+sRbRKiKjoj9QKwDS3+tQJkURH5gN66Rrh8Q=="
+		},
+		{
+			"name": "@earendil-works/pi-durable",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-durable-1.9.0-4970eb818a7b.tgz",
+			"integrity": "sha512-SXDrgYp7p2r6HzBPP0fqudr9BHqI87+P7Y9Q/r8wgUc/j1CjB4wnZzejZTLJv72qMs3gxpqQXwPnAcMnlXiqKw=="
+		},
+		{
+			"name": "@earendil-works/pi-env",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-env-1.9.0-c0137d9b002e.tgz",
+			"integrity": "sha512-wBN9mwAuuQMeBe3uZlj3+VlmsFC7GBOtoGaIcC6dzN+5Cv2JRaKtQ06WOsj/MJMincUZPKzPMaxoEZ+1H+m6wQ=="
+		},
+		{
+			"name": "@earendil-works/pi-mcp",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-mcp-1.9.0-229055be7058.tgz",
+			"integrity": "sha512-IpBVvnBYcLAWOf8uONG6WU/etYRiDVY0x1FAo/UNx/F9vXkAHm4tccq6rz5st8nvI7Lp+AL8WXEA+n/Qd+EA3g=="
+		},
+		{
+			"name": "@earendil-works/pi-schema",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-schema-1.9.0-cfc8a616d7c3.tgz",
+			"integrity": "sha512-z8imFtfDfusye+uLAh3NAA+r/igt+2J28ANEhg1RE2skTvoUIfsDIxliT78hhH6NTCLYWW4gxtImC9vrDr33mQ=="
+		},
+		{
+			"name": "@earendil-works/pi-telemetry",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-telemetry-1.9.0-f58ed70833fd.tgz",
+			"integrity": "sha512-9Y7XCDP9z5vgPb+alBNYKKBOSb7n5fDW3pY28YuH9x6G2sjasmEjtffJgUuHl9KGNNIXmHwBDD7OAiLXviPx1Q=="
+		},
+		{
+			"name": "@earendil-works/pi-tui",
+			"version": "1.9.0",
+			"tarball": "tarballs/earendil-works-pi-tui-1.9.0-fd5d6e78e049.tgz",
+			"integrity": "sha512-/V1ueOBJjwiu6f72VYOJwuX8U1tr6JtrDc28G6dUOQkDpT8WuO5pg/Zz1pH3UCNxOPxZAvznuGjIBsBunaowtw=="
+		}
+	]
+}

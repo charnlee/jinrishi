@@ -1,0 +1,46 @@
+// 测试用的假模型服务：实现 OpenAI Chat Completions 的流式接口，按最后一条消息决定回文字还是调工具。
+import http from 'node:http';
+
+export async function startFakeModel() {
+	const requests = [];
+	const server = http.createServer((req, res) => {
+		let body = '';
+		req.on('data', (c) => (body += c));
+		req.on('end', () => {
+			const json = JSON.parse(body);
+			requests.push(json);
+			const last = json.messages[json.messages.length - 1];
+			const lastText = typeof last.content === 'string' ? last.content : (last.content || []).map((c) => c.text || '').join('');
+			const send = (delta, finish) => res.write(`data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 0, model: json.model, choices: [{ index: 0, delta, finish_reason: finish ?? null }] })}\n\n`);
+			const call = (name, args) => {
+				send({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${requests.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+				send({}, 'tool_calls');
+			};
+			res.writeHead(200, { 'content-type': 'text/event-stream' });
+			if (last.role === 'tool') {
+				send({ role: 'assistant', content: '处理好了。' });
+				send({}, 'stop');
+			} else if (lastText.includes('请写')) {
+				send({ role: 'assistant', content: '# 日报\n\n## 今日完成\n' });
+				send({ content: '1. 订单导出功能提测' });
+				send({}, 'stop');
+			} else if (lastText.includes('还剩')) {
+				const reply = '今天还有 **3 件事**没完成，建议按这个顺序处理：\n\n1. 修复导出页的 2 个样式问题\n   - 表头错位\n   - 按钮在窄屏下换行\n2. 准备周五的迭代复盘材料\n3. 周五前提交报销单\n\n| 事项 | 项目 | 预计 |\n| --- | --- | --- |\n| 样式问题 | 订单导出 | 1 小时 |\n| 复盘材料 | 团队 | 2 小时 |\n\n> 其中 *样式问题* 已顺延过一次，最好今天收掉。\n\n可以用 `#项目` 给待办归类，例如：\n\n```text\n写复盘提纲 #团队\n```\n\n- [x] 订单导出功能提测\n- [ ] 复盘材料\n\n详见 https://example.com/docs 。';
+				send({ role: 'assistant', content: reply.slice(0, 40) });
+				send({ content: reply.slice(40) });
+				send({}, 'stop');
+			} else if (lastText.includes('报销')) call('todo_add', { text: '周五前提交报销单', tag: '团队' });
+			else if (lastText.includes('删')) call('todo_delete', { id: 1 });
+			else if (lastText.includes('深色')) call('settings_update', { theme: 'dark' });
+			else if (lastText.includes('日报')) call('report_generate', { type: 'daily' });
+			else {
+				send({ role: 'assistant', content: 'OK' });
+				send({}, 'stop');
+			}
+			res.write('data: [DONE]\n\n');
+			res.end();
+		});
+	});
+	await new Promise((r) => server.listen(0, '127.0.0.1', r));
+	return { requests, baseUrl: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
+}

@@ -1,0 +1,46 @@
+// 预加载脚本：只把白名单内的 IPC 通道暴露给界面。
+const { contextBridge, ipcRenderer } = require('electron');
+
+const INVOKE = new Set([
+	'state:init',
+	'day:get',
+	'week:get',
+	'todo:add',
+	'todo:update',
+	'todo:remove',
+	'quick:add',
+	'quick:hide',
+	'report:get',
+	'report:save',
+	'report:list',
+	'report:generate',
+	'report:abort',
+	'chat:send',
+	'chat:abort',
+	'chat:reset',
+	'chat:confirm',
+	'chat:undo',
+	'settings:update',
+	'models:list',
+	'models:test',
+	'providers:builtin',
+	'providers:list',
+	'providers:save',
+	'providers:delete',
+	'dialog:pickDir',
+	'shell:openDataDir',
+]);
+const EVENTS = new Set(['data:changed', 'report:event', 'chat:event', 'app:navigate', 'settings:changed']);
+
+contextBridge.exposeInMainWorld('toduo', {
+	invoke(channel, ...args) {
+		if (!INVOKE.has(channel)) return Promise.reject(new Error(`未知通道：${channel}`));
+		return ipcRenderer.invoke(channel, ...args);
+	},
+	on(channel, listener) {
+		if (!EVENTS.has(channel)) throw new Error(`未知事件：${channel}`);
+		const wrapped = (_event, payload) => listener(payload);
+		ipcRenderer.on(channel, wrapped);
+		return () => ipcRenderer.removeListener(channel, wrapped);
+	},
+});

@@ -1,0 +1,78 @@
+{
+  "name": "toduo-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "轻量待办桌面应用：每日待办、AI 日报与周报、可操控应用的对话侧边栏",
+  "type": "module",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.mjs",
+    "shots": "vite build && electron scripts/shot.mjs shots",
+    "pack": "vite build && electron-builder --dir",
+    "dist": "vite build && electron-builder"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "file:./vendor/pi/tarballs/earendil-works-pi-coding-agent-1.9.0-487f28c027df.tgz",
+    "typebox": "1.3.27"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "overrides": {
+    "@earendil-works/chord": "file:./vendor/pi/tarballs/earendil-works-chord-1.9.0-71802daf6a36.tgz",
+    "@earendil-works/pi-agent-core": "file:./vendor/pi/tarballs/earendil-works-pi-agent-core-1.9.0-c77a487e0ffd.tgz",
+    "@earendil-works/pi-ai": "file:./vendor/pi/tarballs/earendil-works-pi-ai-1.9.0-147110899965.tgz",
+    "@earendil-works/pi-codemode": "file:./vendor/pi/tarballs/earendil-works-pi-codemode-1.9.0-e92581824cde.tgz",
+    "@earendil-works/pi-coding-agent": "file:./vendor/pi/tarballs/earendil-works-pi-coding-agent-1.9.0-487f28c027df.tgz",
+    "@earendil-works/pi-durable": "file:./vendor/pi/tarballs/earendil-works-pi-durable-1.9.0-4970eb818a7b.tgz",
+    "@earendil-works/pi-env": "file:./vendor/pi/tarballs/earendil-works-pi-env-1.9.0-c0137d9b002e.tgz",
+    "@earendil-works/pi-mcp": "file:./vendor/pi/tarballs/earendil-works-pi-mcp-1.9.0-229055be7058.tgz",
+    "@earendil-works/pi-schema": "file:./vendor/pi/tarballs/earendil-works-pi-schema-1.9.0-cfc8a616d7c3.tgz",
+    "@earendil-works/pi-telemetry": "file:./vendor/pi/tarballs/earendil-works-pi-telemetry-1.9.0-f58ed70833fd.tgz",
+    "@earendil-works/pi-tui": "file:./vendor/pi/tarballs/earendil-works-pi-tui-1.9.0-fd5d6e78e049.tgz"
+  },
+  "build": {
+    "appId": "app.toduo.desktop",
+    "productName": "今日事",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**",
+      "dist/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ]
+    }
+  }
+}

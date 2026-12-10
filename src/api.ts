@@ -1,0 +1,170 @@
+// 界面与主进程之间的类型和调用封装。
+export interface Todo {
+	id: number;
+	text: string;
+	tag: string;
+	done: boolean;
+	note: string;
+	createdAt: string;
+	doneAt: string;
+	originDate?: string;
+	carriedTo?: string;
+	carried: number;
+}
+export interface Day {
+	date: string;
+	todos: Todo[];
+}
+export interface WeekDay {
+	date: string;
+	weekday: string;
+	total: number;
+	done: number;
+}
+export interface Week {
+	start: string;
+	end: string;
+	week: number;
+	days: WeekDay[];
+}
+export type ReportType = 'daily' | 'weekly';
+export interface Report {
+	type: ReportType;
+	key: string;
+	content: string;
+	updatedAt: string;
+}
+export type Perm = 'auto' | 'ask' | 'off';
+export interface Settings {
+	theme: 'light' | 'dark';
+	fontSize: number;
+	weekStart: 0 | 1;
+	autoCarry: boolean;
+	dataDir: string;
+	chatModel: string;
+	reportModel: string;
+	thinking: 'off' | 'low' | 'medium' | 'high';
+	showTrace: boolean;
+	quickAddShortcut: string;
+	perms: { todoWrite: Perm; todoDelete: Perm; report: Perm; navigate: Perm; settings: Perm };
+	dailyTemplate: string;
+	weeklyTemplate: string;
+}
+export interface ModelInfo {
+	ref: string;
+	provider: string;
+	id: string;
+	name: string;
+	reasoning: boolean;
+	configured: boolean;
+}
+export interface ProviderModel {
+	id: string;
+	name: string;
+	contextWindow: number;
+	maxTokens: number;
+	reasoning: boolean;
+}
+export interface Provider {
+	id: string;
+	kind: 'builtin' | 'custom';
+	name: string;
+	baseUrl: string;
+	api: string;
+	hasKey: boolean;
+	models: ProviderModel[];
+}
+export interface ProviderInput extends Omit<Provider, 'kind' | 'hasKey'> {
+	apiKey?: string;
+}
+export interface BuiltinProvider {
+	id: string;
+	models: { id: string; name: string }[];
+}
+export type Tab = 'todo' | ReportType;
+export interface ReportEvent {
+	type: ReportType;
+	key: string;
+	phase: 'start' | 'delta' | 'done' | 'error';
+	delta?: string;
+	content?: string;
+	updatedAt?: string;
+	message?: string;
+}
+export type ChatEvent =
+	| { turnId: number; type: 'start' }
+	| { turnId: number; type: 'text'; delta: string }
+	| { turnId: number; type: 'tool_start'; callId: string; tool: string; label: string; args: unknown }
+	| { turnId: number; type: 'confirm'; callId: string; question: string }
+	| { turnId: number; type: 'confirm_done'; callId: string; allow: boolean }
+	| { turnId: number; type: 'tool_end'; callId: string; isError: boolean; denied: boolean; result: string }
+	| { turnId: number; type: 'done'; error: string | null; canUndo: boolean };
+export interface NavigateEvent {
+	view: Tab | 'settings';
+	date?: string;
+}
+
+interface Bridge {
+	invoke(channel: string, ...args: unknown[]): Promise<any>;
+	on(channel: string, listener: (payload: any) => void): () => void;
+}
+declare global {
+	interface Window {
+		toduo: Bridge;
+	}
+}
+const bridge = window.toduo;
+
+export const api = {
+	init: (): Promise<{ settings: Settings; today: string; shortcutOk: boolean }> => bridge.invoke('state:init'),
+	getDay: (date: string): Promise<Day> => bridge.invoke('day:get', date),
+	getWeek: (date: string): Promise<Week> => bridge.invoke('week:get', date),
+	addTodo: (date: string, input: { text: string; tag?: string }): Promise<Todo> => bridge.invoke('todo:add', date, input),
+	updateTodo: (date: string, id: number, patch: Partial<Pick<Todo, 'text' | 'tag' | 'note' | 'done'>>): Promise<Todo> => bridge.invoke('todo:update', date, id, patch),
+	removeTodo: (date: string, id: number): Promise<boolean> => bridge.invoke('todo:remove', date, id),
+	quickAdd: (text: string): Promise<Todo> => bridge.invoke('quick:add', text),
+	quickHide: (): Promise<void> => bridge.invoke('quick:hide'),
+	getReport: (type: ReportType, date: string): Promise<{ key: string; report: Report | null }> => bridge.invoke('report:get', type, date),
+	saveReport: (type: ReportType, key: string, content: string): Promise<Report> => bridge.invoke('report:save', type, key, content),
+	listReports: (): Promise<{ type: ReportType; key: string }[]> => bridge.invoke('report:list'),
+	generateReport: (type: ReportType, date: string): Promise<{ ok: boolean; message?: string }> => bridge.invoke('report:generate', type, date),
+	abortReport: (type: ReportType, key: string): Promise<void> => bridge.invoke('report:abort', type, key),
+	chatSend: (text: string, view: { date: string; tab: Tab }): Promise<{ turnId: number; error: string | null }> => bridge.invoke('chat:send', text, view),
+	chatAbort: (): Promise<void> => bridge.invoke('chat:abort'),
+	chatReset: (): Promise<void> => bridge.invoke('chat:reset'),
+	chatConfirm: (callId: string, answer: { allow: boolean; always?: boolean }): Promise<void> => bridge.invoke('chat:confirm', callId, answer),
+	chatUndo: (turnId: number): Promise<boolean> => bridge.invoke('chat:undo', turnId),
+	updateSettings: (patch: Partial<Settings> | { perms: Partial<Settings['perms']> }): Promise<{ settings: Settings; shortcutOk: boolean }> => bridge.invoke('settings:update', patch),
+	listModels: (): Promise<ModelInfo[]> => bridge.invoke('models:list'),
+	testModel: (ref: string): Promise<{ ok: boolean; message: string; ms?: number }> => bridge.invoke('models:test', ref),
+	builtinProviders: (): Promise<BuiltinProvider[]> => bridge.invoke('providers:builtin'),
+	listProviders: (): Promise<Provider[]> => bridge.invoke('providers:list'),
+	saveProvider: (input: ProviderInput): Promise<Provider[]> => bridge.invoke('providers:save', input),
+	deleteProvider: (id: string): Promise<Provider[]> => bridge.invoke('providers:delete', id),
+	pickDir: (): Promise<string | null> => bridge.invoke('dialog:pickDir'),
+	openDataDir: (): Promise<void> => bridge.invoke('shell:openDataDir'),
+	on: <T,>(channel: 'data:changed' | 'report:event' | 'chat:event' | 'app:navigate' | 'settings:changed', listener: (payload: T) => void) => bridge.on(channel, listener),
+};
+
+/** Electron 的 IPC 会把错误包成 "Error invoking remote method 'x': Error: 原因"，这里只取原因。 */
+export const errorText = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+const pad = (n: number) => String(n).padStart(2, '0');
+export const parseDate = (s: string) => {
+	const [y, m, d] = s.split('-').map(Number);
+	return new Date(y, m - 1, d);
+};
+export const addDays = (s: string, n: number) => {
+	const d = parseDate(s);
+	d.setDate(d.getDate() + n);
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+export const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+export const weekdayOf = (s: string) => WEEKDAYS[parseDate(s).getDay()];
+export const shortDate = (s: string) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+export const longDate = (s: string) => `${Number(s.slice(5, 7))} 月 ${Number(s.slice(8, 10))} 日 ${weekdayOf(s)}`;
+export const clock = (iso: string) => {
+	if (!iso) return '';
+	const d = new Date(iso);
+	return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};

@@ -1,0 +1,221 @@
+// Electron 主进程：窗口、全局快捷键，以及界面与数据层 / AI 内核之间的 IPC。
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, shell } from 'electron';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Agent } from './agent.js';
+import { isDate, SettingsStore, Store, today } from './store.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const devUrl = process.env.VITE_DEV_SERVER_URL;
+
+app.setName('Toduo');
+if (process.env.TODUO_USER_DIR) app.setPath('userData', process.env.TODUO_USER_DIR);
+
+let mainWindow = null;
+let quickWindow = null;
+let settings;
+let store;
+let agent;
+
+const broadcast = (channel, payload) => {
+	for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(channel, payload);
+};
+
+function loadPage(win, query = '') {
+	if (devUrl) return win.loadURL(`${devUrl}${query}`);
+	return win.loadFile(path.join(here, '..', 'dist', 'index.html'), query ? { search: query.slice(1) } : undefined);
+}
+
+const webPreferences = { preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true };
+const background = () => (settings.get().theme === 'dark' ? '#111113' : '#FFFFFF');
+
+function lockDown(win) {
+	win.webContents.setWindowOpenHandler(({ url }) => {
+		if (/^https?:\/\//.test(url)) shell.openExternal(url);
+		return { action: 'deny' };
+	});
+	win.webContents.on('will-navigate', (event, url) => {
+		if (!devUrl || !url.startsWith(devUrl)) event.preventDefault();
+	});
+}
+
+function createMainWindow() {
+	mainWindow = new BrowserWindow({
+		width: 1280,
+		height: 860,
+		minWidth: 820,
+		minHeight: 540,
+		title: '今日事',
+		backgroundColor: background(),
+		show: false,
+		// macOS 上隐藏标题栏，红绿灯悬浮在侧栏上方；其他平台保留系统标题栏。
+		...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } } : {}),
+		webPreferences,
+	});
+	lockDown(mainWindow);
+	mainWindow.once('ready-to-show', () => mainWindow.show());
+	mainWindow.on('closed', () => (mainWindow = null));
+	loadPage(mainWindow);
+	return mainWindow;
+}
+
+function toggleQuickWindow() {
+	if (quickWindow && !quickWindow.isDestroyed()) {
+		if (quickWindow.isVisible()) quickWindow.hide();
+		else quickWindow.show();
+		return;
+	}
+	quickWindow = new BrowserWindow({ width: 600, height: 68, frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false, show: false, backgroundColor: background(), webPreferences });
+	lockDown(quickWindow);
+	quickWindow.once('ready-to-show', () => quickWindow.show());
+	quickWindow.on('blur', () => quickWindow && !quickWindow.isDestroyed() && quickWindow.hide());
+	quickWindow.on('closed', () => (quickWindow = null));
+	loadPage(quickWindow, '?quick=1');
+}
+
+/** 注册全局快速添加快捷键；返回是否成功（被别的应用占用时会失败）。 */
+function registerShortcut() {
+	globalShortcut.unregisterAll();
+	const accelerator = settings.get().quickAddShortcut;
+	if (!accelerator) return true;
+	try {
+		return globalShortcut.register(accelerator, toggleQuickWindow);
+	} catch {
+		return false;
+	}
+}
+
+function applySettings(next, prev) {
+	nativeTheme.themeSource = next.theme === 'dark' ? 'dark' : 'light';
+	for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(background());
+	if (!prev || prev.quickAddShortcut !== next.quickAddShortcut) registerShortcut();
+}
+
+const assertDate = (date) => {
+	if (!isDate(date)) throw new Error(`日期格式不对：${date}`);
+	return date;
+};
+const assertType = (type) => {
+	if (type !== 'daily' && type !== 'weekly') throw new Error('报告类型不对');
+	return type;
+};
+
+function registerIpc() {
+	const handle = (channel, fn) => ipcMain.handle(channel, (_event, ...args) => fn(...args));
+	const changed = (date) => broadcast('data:changed', { date });
+
+	handle('state:init', () => ({ settings: settings.get(), today: today(), shortcutOk: globalShortcut.isRegistered(settings.get().quickAddShortcut || 'F24') }));
+
+	handle('day:get', (date) => store.getDay(assertDate(date)));
+	handle('week:get', (date) => store.weekSummary(assertDate(date)));
+	handle('todo:add', (date, input) => {
+		const todo = store.addTodo(assertDate(date), input);
+		changed(date);
+		return todo;
+	});
+	handle('todo:update', (date, id, patch) => {
+		const todo = store.updateTodo(assertDate(date), id, patch);
+		changed(date);
+		return todo;
+	});
+	handle('todo:remove', (date, id) => {
+		store.removeTodo(assertDate(date), id);
+		changed(date);
+		return true;
+	});
+	handle('quick:add', (textInput) => {
+		const todo = store.addTodo(today(), parseQuick(textInput));
+		changed(today());
+		quickWindow?.hide();
+		return todo;
+	});
+	handle('quick:hide', () => quickWindow?.hide());
+
+	handle('report:get', (type, date) => {
+		const key = store.reportKey(assertType(type), assertDate(date));
+		return { key, report: store.getReport(type, key) };
+	});
+	handle('report:save', (type, key, content) => store.saveReport(assertType(type), assertDate(key), String(content)));
+	handle('report:list', () => store.listReports());
+	handle('report:generate', async (type, date) => {
+		try {
+			await agent.generateReport({ type: assertType(type), date: assertDate(date) });
+			return { ok: true };
+		} catch (e) {
+			return { ok: false, message: e.message };
+		}
+	});
+	handle('report:abort', (type, key) => agent.abortReport(type, key));
+
+	handle('chat:send', (textInput, view) => agent.chatSend(String(textInput), view));
+	handle('chat:abort', () => agent.chatAbort());
+	handle('chat:reset', () => agent.resetChat());
+	handle('chat:confirm', (callId, answer) => agent.answerConfirm(callId, answer));
+	handle('chat:undo', (turnId) => agent.chatUndo(turnId));
+
+	handle('settings:update', (patch) => {
+		const prev = settings.get();
+		const next = settings.update(patch);
+		applySettings(next, prev);
+		broadcast('settings:changed', next);
+		if (prev.dataDir !== next.dataDir) changed();
+		return { settings: next, shortcutOk: !next.quickAddShortcut || globalShortcut.isRegistered(next.quickAddShortcut) };
+	});
+	handle('models:list', () => agent.listModels());
+	handle('models:test', (ref) => agent.testModel(ref));
+	handle('providers:builtin', () => agent.builtinProviders());
+	handle('providers:list', () => agent.listProviders());
+	handle('providers:save', (input) => agent.saveProvider(input));
+	handle('providers:delete', (id) => agent.deleteProvider(id));
+
+	handle('dialog:pickDir', async () => {
+		const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
+		return result.canceled ? null : result.filePaths[0];
+	});
+	handle('shell:openDataDir', () => shell.openPath(settings.get().dataDir));
+}
+
+/** 「写文档 #订单导出」→ { text: '写文档', tag: '订单导出' } */
+export function parseQuick(input) {
+	const match = String(input).trim().match(/^(.*?)\s+#(\S+)$/);
+	return match ? { text: match[1], tag: match[2] } : { text: String(input).trim(), tag: '' };
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+else {
+	app.on('second-instance', () => {
+		if (mainWindow) {
+			if (mainWindow.isMinimized()) mainWindow.restore();
+			mainWindow.focus();
+		}
+	});
+	app.whenReady().then(() => {
+		const userDir = app.getPath('userData');
+		settings = new SettingsStore(path.join(userDir, 'settings.json'), path.join(userDir, 'data'));
+		store = new Store(() => settings.get());
+		agent = new Agent({
+			agentDir: path.join(userDir, 'agent'),
+			store,
+			settings,
+			emit(channel, payload) {
+				if (channel === 'settings:changed') applySettings(payload);
+				broadcast(channel, payload);
+			},
+		});
+		registerIpc();
+		applySettings(settings.get());
+		createMainWindow();
+		app.on('activate', () => {
+			if (BrowserWindow.getAllWindows().filter((w) => w !== quickWindow).length === 0) createMainWindow();
+			else mainWindow?.show();
+		});
+	});
+	app.on('window-all-closed', () => {
+		if (process.platform !== 'darwin') app.quit();
+	});
+	app.on('will-quit', () => {
+		globalShortcut.unregisterAll();
+		agent?.dispose();
+	});
+}
