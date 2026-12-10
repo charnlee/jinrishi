@@ -69,7 +69,23 @@
 
 ## 开始使用
 
-目前还没有发布安装包，需要从源码运行（需要 Node.js 22.12 或更高版本）：
+### 下载安装包（macOS，Apple 芯片）
+
+到 [Releases](https://github.com/charnlee/jinrishi/releases/latest) 下载 `Jinrishi-<版本>-arm64.dmg`，打开后把「今日事」拖进「应用程序」。
+
+安装包目前没有代码签名，第一次打开时 macOS 会拦截并提示「已损坏」或「无法验证开发者」。在终端执行下面这行后再打开即可：
+
+```sh
+xattr -cr /Applications/今日事.app
+```
+
+打开后，到 **设置 › 模型** 添加一个模型服务，日报、周报和助手就可以用了。
+
+Intel 芯片的 Mac、Windows 和 Linux 暂时没有安装包，可以从源码运行。
+
+### 从源码运行
+
+需要 Node.js 22.12 或更高版本：
 
 ```sh
 git clone https://github.com/charnlee/jinrishi.git
@@ -79,8 +95,6 @@ npm start
 ```
 
 首次启动时会自动下载 Electron 运行环境，需要等一会儿。
-
-打开后，到 **设置 › 模型** 添加一个模型服务，日报、周报和助手就可以用了。
 
 想打成独立应用：
 
@@ -105,7 +119,7 @@ npm run dist   # 安装包（macOS 为 dmg）
 
 - [ ] 让其他 Agent 接入（MCP 等方式）：在别处干活的 Agent 可以主动把待办和完成的工作记进来
 - [ ] 菜单栏常驻，需要时才打开主界面
-- [ ] 安装包和签名
+- [ ] 代码签名，以及 Intel Mac、Windows、Linux 的安装包
 
 ## 开发
 

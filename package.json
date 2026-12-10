@@ -48,6 +48,7 @@
   "build": {
     "appId": "app.toduo.desktop",
     "productName": "今日事",
+    "artifactName": "Jinrishi-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
