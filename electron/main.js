@@ -1,15 +1,27 @@
 // Electron 主进程：窗口、全局快捷键，以及界面与数据层 / AI 内核之间的 IPC。
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, safeStorage, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from './agent.js';
-import { copyData, countData, isDate, SettingsStore, Store, today } from './store.js';
+import { copyData, countData, isDate, migrateUserDir, SettingsStore, Store, today } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const devUrl = process.env.VITE_DEV_SERVER_URL;
 
-app.setName('Toduo');
-if (process.env.TODUO_USER_DIR) app.setPath('userData', process.env.TODUO_USER_DIR);
+app.setName('Jinrishi');
+if (process.env.JINRISHI_USER_DIR) app.setPath('userData', process.env.JINRISHI_USER_DIR);
+else {
+	// 应用早期叫 Toduo，数据目录跟着改名
+	const userDir = app.getPath('userData');
+	const oldDir = path.join(path.dirname(userDir), 'Toduo');
+	try {
+		migrateUserDir(oldDir, userDir);
+	} catch (e) {
+		// 迁移失败（例如旧版还开着、文件被占用）：这次继续用旧目录，下次启动再试
+		console.error('迁移旧数据目录失败，本次继续使用旧目录：', e);
+		app.setPath('userData', oldDir);
+	}
+}
 
 let mainWindow = null;
 let quickWindow = null;
@@ -104,7 +116,7 @@ function registerIpc() {
 	const handle = (channel, fn) => ipcMain.handle(channel, (_event, ...args) => fn(...args));
 	const changed = (date) => broadcast('data:changed', { date });
 
-	handle('state:init', () => ({ settings: settings.get(), today: today(), shortcutOk: globalShortcut.isRegistered(settings.get().quickAddShortcut || 'F24') }));
+	handle('state:init', () => ({ settings: settings.get(), today: today(), shortcutOk: !settings.get().quickAddShortcut || globalShortcut.isRegistered(settings.get().quickAddShortcut) }));
 
 	handle('day:get', (date) => store.getDay(assertDate(date)));
 	handle('week:get', (date) => store.weekSummary(assertDate(date)));
@@ -134,6 +146,11 @@ function registerIpc() {
 		changed(date);
 		return todo;
 	});
+	handle('todo:move', (date, id, targetId, after) => {
+		const todo = store.moveTodo(assertDate(date), Number(id), Number(targetId), Boolean(after));
+		changed(date);
+		return todo;
+	});
 	handle('todo:remove', (date, id) => {
 		store.removeTodo(assertDate(date), id);
 		changed(date);
@@ -149,7 +166,7 @@ function registerIpc() {
 
 	handle('report:get', (type, date) => {
 		const key = store.reportKey(assertType(type), assertDate(date));
-		return { key, report: store.getReport(type, key) };
+		return { key, report: store.getReport(type, key), ...agent.reportProgress(type, key) };
 	});
 	handle('report:save', (type, key, content) => store.saveReport(assertType(type), assertDate(key), String(content)));
 	handle('report:list', () => store.listReports());
@@ -165,7 +182,9 @@ function registerIpc() {
 
 	handle('chat:send', (textInput, view) => agent.chatSend(String(textInput), view));
 	handle('chat:abort', () => agent.chatAbort());
-	handle('chat:reset', () => agent.resetChat());
+	handle('chat:reset', () => agent.clearChat());
+	handle('chat:history', () => agent.loadHistory());
+	handle('chat:saveHistory', (messages) => agent.saveHistory(messages));
 	handle('chat:confirm', (callId, answer) => agent.answerConfirm(callId, answer));
 	handle('chat:undo', (turnId) => agent.chatUndo(turnId));
 
@@ -243,6 +262,11 @@ else {
 			agentDir: path.join(userDir, 'agent'),
 			store,
 			settings,
+			// API Key 用系统钥匙串加密；JINRISHI_PLAIN_KEYS=1（自动化脚本用）或系统不支持时退回明文文件
+			secrets:
+				process.env.JINRISHI_PLAIN_KEYS !== '1' && safeStorage.isEncryptionAvailable()
+					? { encrypt: (text) => safeStorage.encryptString(text).toString('base64'), decrypt: (data) => safeStorage.decryptString(Buffer.from(data, 'base64')) }
+					: null,
 			emit(channel, payload) {
 				if (channel === 'settings:changed') applySettings(payload);
 				broadcast(channel, payload);

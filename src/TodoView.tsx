@@ -4,8 +4,11 @@ import { IconCheck, IconChevron, IconPlus, IconTodo, IconTrash } from './icons';
 import { transition } from './motion';
 
 /** 「写文档 #订单导出」→ 内容 + 项目 */
-export function parseInput(input: string) {
-	const match = input.trim().match(/^(.*?)\s+#(\S+)$/);
+export function parseInput(input: string, knownTag = '') {
+	// 原来的项目名可能带空格（\S+ 匹配不到），编辑时如果结尾原样保留着它，就按原项目处理
+	const clean = input.trim();
+	if (knownTag && clean.endsWith(` #${knownTag}`)) return { text: clean.slice(0, -(knownTag.length + 2)).trim(), tag: knownTag };
+	const match = clean.match(/^(.*?)\s+#(\S+)$/);
 	return match ? { text: match[1], tag: match[2] } : { text: input.trim(), tag: '' };
 }
 const isEnter = (e: KeyboardEvent) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229;
@@ -39,6 +42,7 @@ function InlineEdit({ value, placeholder, onDone }: { value: string; placeholder
 function TodoRow({ todo, date, grouped, onError, onDrag }: { todo: Todo; date: string; grouped: boolean; onError: (message: string) => void; onDrag: (dragging: boolean) => void }) {
 	const row = useRef<HTMLDivElement>(null);
 	const [editing, setEditing] = useState<'text' | 'note' | null>(null);
+	const [drop, setDrop] = useState<'before' | 'after' | null>(null); // 拖动排序时的落点提示
 	// 勾选先在原地播完动画，再写入数据；随后这一行会平滑移到「已完成」。
 	const [optimistic, setOptimistic] = useState<boolean | null>(null);
 	useEffect(() => setOptimistic(null), [todo.done]);
@@ -50,13 +54,38 @@ function TodoRow({ todo, date, grouped, onError, onDrag }: { todo: Todo; date: s
 		setOptimistic(next);
 		setTimeout(() => run(api.updateTodo(date, todo.id, { done: next })).then(() => setOptimistic(null)), 240);
 	};
-	const full = todo.tag ? `${todo.text} #${todo.tag}` : todo.text;
+	// 分组视图里项目就是所在的分组，只改文字；不分组时可以连 #项目 一起改
+	const full = todo.tag && !grouped ? `${todo.text} #${todo.tag}` : todo.text;
 	return (
-		<div ref={row} className={`todo${done ? ' is-done' : ''}`} style={{ viewTransitionName: `todo-${todo.id}` } as CSSProperties}>
+		<div
+			ref={row}
+			className={`todo${done ? ' is-done' : ''}${drop ? ` drop-${drop}` : ''}`}
+			style={{ viewTransitionName: `todo-${todo.id}` } as CSSProperties}
+			onDragOver={(e) => {
+				if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+				e.preventDefault();
+				e.stopPropagation();
+				e.dataTransfer.dropEffect = 'move';
+				const box = e.currentTarget.getBoundingClientRect();
+				setDrop(e.clientY < box.top + box.height / 2 ? 'before' : 'after');
+			}}
+			onDragLeave={(e) => {
+				if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(null);
+			}}
+			onDrop={(e) => {
+				if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+				e.preventDefault();
+				e.stopPropagation();
+				const id = Number(e.dataTransfer.getData(DRAG_TYPE));
+				const after = drop === 'after';
+				setDrop(null);
+				if (id && id !== todo.id) run(api.moveTodo(date, id, todo.id, after));
+			}}
+		>
 			<span
 				className="grip"
 				draggable
-				title="拖到其他分组"
+				title="拖动排序，或拖到其他分组"
 				aria-hidden="true"
 				onDragStart={(e) => {
 					e.dataTransfer.setData(DRAG_TYPE, String(todo.id));
@@ -80,7 +109,7 @@ function TodoRow({ todo, date, grouped, onError, onDrag }: { todo: Todo; date: s
 						value={full}
 						onDone={(next) => {
 							setEditing(null);
-							if (next !== null && next.trim() && next.trim() !== full) run(api.updateTodo(date, todo.id, parseInput(next)));
+							if (next !== null && next.trim() && next.trim() !== full) run(api.updateTodo(date, todo.id, grouped ? { text: next.trim() } : parseInput(next, todo.tag)));
 						}}
 					/>
 				) : (
@@ -149,6 +178,17 @@ function GroupSection(props: { name: string; todos: Todo[]; date: string; collap
 	const { name, todos, date, collapsed, adding, onToggle, onAdding, onError, onDrag } = props;
 	const [renaming, setRenaming] = useState(false);
 	const [over, setOver] = useState(false);
+	// 放到某一行上时，行会拦下 drop 事件，分组自己的 onDrop 收不到；
+	// 所以在捕获阶段监听整个窗口的 drop / dragend，任何一次拖放结束都清掉高亮。
+	useEffect(() => {
+		const clear = () => setOver(false);
+		window.addEventListener('drop', clear, true);
+		window.addEventListener('dragend', clear, true);
+		return () => {
+			window.removeEventListener('drop', clear, true);
+			window.removeEventListener('dragend', clear, true);
+		};
+	}, []);
 	const [draft, setDraft] = useState('');
 	const run = (p: Promise<unknown>) => p.catch((e) => onError(errorText(e)));
 	const sorted = [...todos.filter((t) => !t.done), ...todos.filter((t) => t.done)];

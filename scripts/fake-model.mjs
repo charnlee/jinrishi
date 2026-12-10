@@ -3,12 +3,14 @@ import http from 'node:http';
 
 export async function startFakeModel() {
 	const requests = [];
+	const auths = []; // 每次请求带的 Authorization 头，用来确认密钥真的发出去了
 	const server = http.createServer((req, res) => {
 		let body = '';
 		req.on('data', (c) => (body += c));
 		req.on('end', () => {
 			const json = JSON.parse(body);
 			requests.push(json);
+			auths.push(req.headers.authorization || '');
 			const last = json.messages[json.messages.length - 1];
 			const lastText = typeof last.content === 'string' ? last.content : (last.content || []).map((c) => c.text || '').join('');
 			const send = (delta, finish) => res.write(`data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 0, model: json.model, choices: [{ index: 0, delta, finish_reason: finish ?? null }] })}\n\n`);
@@ -43,5 +45,5 @@ export async function startFakeModel() {
 		});
 	});
 	await new Promise((r) => server.listen(0, '127.0.0.1', r));
-	return { requests, baseUrl: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
+	return { requests, auths, baseUrl: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
 }

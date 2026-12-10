@@ -5,16 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { Agent } from '../electron/agent.js';
 import { startFakeModel } from './fake-model.mjs';
-import { SettingsStore, Store, today, addDays, copyData, countData } from '../electron/store.js';
+import { SettingsStore, Store, today, addDays, copyData, countData, migrateUserDir, isDate } from '../electron/store.js';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'toduo-smoke-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jinrishi-smoke-'));
 const settings = new SettingsStore(path.join(root, 'settings.json'), path.join(root, 'data'));
 const store = new Store(() => settings.get());
 
-const { requests, baseUrl, close } = await startFakeModel();
+const { requests, auths, baseUrl, close } = await startFakeModel();
 
 const events = [];
-const agent = new Agent({ agentDir: path.join(root, 'agent'), store, settings, emit: (channel, payload) => events.push({ channel, ...payload }) });
+// 假的加密器，用来走一遍「密钥加密保存」的路径
+const secrets = { encrypt: (text) => Buffer.from(`enc:${text}`).toString('base64'), decrypt: (data) => Buffer.from(data, 'base64').toString().slice(4) };
+const agent = new Agent({ agentDir: path.join(root, 'agent'), store, settings, secrets, emit: (channel, payload) => events.push({ channel, ...payload }) });
 const step = (name) => console.log(`✓ ${name}`);
 
 try {
@@ -29,6 +31,23 @@ try {
 	assert.equal(store.getDay(y).todos.find((t) => t.id === 1).carriedTo, today());
 	assert.equal(store.weekSummary(today()).days.length, 7);
 	step('待办读写与自动顺延');
+
+	// 提前建好了「今天」的文件（例如昨天就给今天加了待办），到了今天照样要顺延
+	{
+		const dir = fs.mkdtempSync(path.join(root, 'carry-'));
+		const s2 = new SettingsStore(path.join(dir, 'settings.json'), path.join(dir, 'data'));
+		const st = new Store(() => s2.get());
+		const prev = addDays(today(), -1);
+		const todo = (id, text) => ({ id, text, tag: '', done: false, note: '', createdAt: '', doneAt: '' });
+		// 直接写文件模拟：昨天有一条没做完；「今天」的文件是昨天提前建的，还没做过顺延
+		fs.mkdirSync(path.join(dir, 'data', 'days'), { recursive: true });
+		fs.writeFileSync(st.dayFile(prev), JSON.stringify({ date: prev, nextId: 2, groups: [], todos: [todo(1, '昨天没做完')] }));
+		fs.writeFileSync(st.dayFile(today()), JSON.stringify({ date: today(), nextId: 2, groups: [], todos: [todo(1, '昨天就加好的今天的事')] }));
+		const texts = st.getDay(today()).todos.map((t) => t.text);
+		assert.ok(texts.includes('昨天没做完') && texts.includes('昨天就加好的今天的事'), texts.join('、'));
+		assert.equal(st.getDay(today()).todos.length, 2); // 再读一次不会重复顺延
+	}
+	step('今天的文件提前建好时也会顺延，且只顺延一次');
 
 	// 模型配置
 	assert.ok((await agent.builtinProviders()).some((p) => p.id === 'deepseek'));
@@ -70,14 +89,29 @@ try {
 	assert.equal(store.getDay(today()).todos.some((t) => t.text === '周五前提交报销单'), false);
 	step('撤销本轮更改');
 
+	// 撤销较早的一轮时，如果那一天之后又被改过，拒绝撤销，不能把后来的改动一起抹掉
+	r = await agent.chatSend('加一条：周五前提交报销单', { date: today(), tab: 'todo' });
+	const later = store.addTodo(today(), { text: '之后手动加的一条' });
+	assert.throws(() => agent.chatUndo(r.turnId), /不能撤销/);
+	assert.ok(store.getDay(today()).todos.some((t) => t.id === later.id));
+	store.removeTodo(today(), later.id);
+	store.removeTodo(today(), store.getDay(today()).todos.find((t) => t.text === '周五前提交报销单').id);
+	step('之后又有改动时拒绝撤销，不会抹掉后来的改动');
+
+	// 不存在的日期一律拒绝
+	assert.equal(isDate('2025-02-29'), false);
+	assert.equal(isDate('2025-13-01'), false);
+	assert.equal(isDate('2024-02-29'), true);
+	step('拒绝 2 月 30 日这类不存在的日期');
+
 	// 需要确认的操作：先拒绝，再允许
-	const answerNext = (allow) => {
+	const answerNext = (allow, always = false) => {
 		const timer = setInterval(() => {
 			const ask = events.find((e) => e.type === 'confirm' && !e.handled);
 			if (ask) {
 				ask.handled = true;
 				clearInterval(timer);
-				agent.answerConfirm(ask.callId, { allow });
+				agent.answerConfirm(ask.callId, { allow, always });
 			}
 		}, 20);
 	};
@@ -114,6 +148,44 @@ try {
 	assert.equal(requests.at(-1).tools.some((t) => t.function.name === 'todo_delete'), false);
 	step('禁用的工具不会提供给模型');
 
+	// 选过「本次对话都允许」后把权限改回「每次询问」：必须重新被问到
+	settings.update({ perms: { todoDelete: 'auto' } });
+	await agent.chatSend('你好', { date: today(), tab: 'todo' });
+	agent.alwaysAllow.add('todoDelete'); // 相当于用户点过「本次对话都允许」
+	assert.equal(await agent.confirm('c1', 'todoDelete', '删吗？'), true);
+	settings.update({ perms: { todoDelete: 'ask' } });
+	await agent.chatSend('你好', { date: today(), tab: 'todo' }); // 权限变了，会话重建
+	assert.equal(agent.alwaysAllow.has('todoDelete'), false);
+	events.length = 0;
+	answerNext(false);
+	agent.turn = { id: 999, denied: new Set() };
+	assert.equal(await agent.confirm('c2', 'todoDelete', '删吗？'), false);
+	agent.turn = null;
+	assert.ok(events.some((e) => e.type === 'confirm'), '权限改回每次询问后应当再次询问');
+	step('权限改回「每次询问」后，「本次对话都允许」不再生效');
+
+	// 保存模型服务不会打断对话、不清空撤销记录
+	settings.update({ perms: { todoDelete: 'ask' } });
+	r = await agent.chatSend('加一条：周五前提交报销单', { date: today(), tab: 'todo' });
+	await agent.saveProvider({ id: 'extra', name: '另一个', baseUrl, api: 'openai-completions', apiKey: 'sk-x', models: [{ id: 'm' }] });
+	// 假模型看到「报销」就会加一条，重建会话时附带的历史里也有这个词，所以这里按数量比较
+	const countBefore = store.getDay(today()).todos.length;
+	agent.chatUndo(r.turnId);
+	assert.equal(store.getDay(today()).todos.length, countBefore - 1);
+	await agent.deleteProvider('extra');
+	step('保存模型服务后撤销记录仍然可用');
+
+	// 同一篇报告不能同时生成两份；会话建好之前点「停止」也有效
+	const p1 = agent.generateReport({ type: 'daily', date: today() });
+	await assert.rejects(agent.generateReport({ type: 'daily', date: today() }), /正在生成中/);
+	assert.equal(agent.reportProgress('daily', today()).generating, true);
+	await p1;
+	const p2 = agent.generateReport({ type: 'daily', date: today() });
+	await agent.abortReport('daily', today());
+	await assert.rejects(p2, /已停止/);
+	assert.equal(agent.reportProgress('daily', today()).generating, false);
+	step('同一篇报告不会并发生成，生成前停止也有效');
+
 	// 分组：新建、改名（待办跟着改）、删除（待办变未分组）、新的一天沿用之前的分组
 	const g = addDays(today(), 30);
 	const groups = (d = g) => store.getDay(d).groups;
@@ -130,6 +202,127 @@ try {
 	assert.equal(store.getDay(g).todos[0].tag, '');
 	fs.rmSync(store.dayFile(g));
 	step('分组：新建、改名、删除、沿用到新的一天');
+
+	// 对话记录：重启后（新建一个 Agent）界面消息能读回，模型的第一条消息里带上之前的问答，之后不再重复带
+	agent.saveHistory([{ id: 1, role: 'user', text: '你好' }]);
+	const restarted = new Agent({ agentDir: path.join(root, 'agent'), store, settings, secrets, emit: () => {} });
+	assert.deepEqual(restarted.loadHistory(), [{ id: 1, role: 'user', text: '你好' }]);
+	const lastPrompt = () => JSON.stringify(requests.filter((r) => r.messages.at(-1).role === 'user').at(-1).messages.at(-1)); // 最近一条由用户消息触发的请求
+	await restarted.chatSend('随便说点什么', { date: today(), tab: 'todo' });
+	assert.ok(lastPrompt().includes('之前的对话记录') && lastPrompt().includes('切到深色主题'), lastPrompt().slice(0, 300));
+	await restarted.chatSend('再说一句', { date: today(), tab: 'todo' });
+	assert.ok(!lastPrompt().includes('之前的对话记录'));
+	restarted.clearChat();
+	assert.deepEqual(restarted.loadHistory(), []);
+	assert.equal(restarted.transcriptDigest(), '');
+	// 失败的轮次不进记录；撤销的轮次在记录里标明；记录里有坏条目也不出错
+	await restarted.saveProvider({ id: 'down', name: '挂了', baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', apiKey: 'x', models: [{ id: 'm' }] });
+	settings.update({ chatModel: 'down/m' });
+	const failedTurn = await restarted.chatSend('加一条：失败的请求', { date: today(), tab: 'todo' });
+	assert.ok(failedTurn.error);
+	assert.ok(!restarted.transcriptDigest().includes('失败的请求'));
+	settings.update({ chatModel: 'fake/fake-model' });
+	const undoTurn = await restarted.chatSend('加一条：周五前提交报销单', { date: today(), tab: 'todo' });
+	restarted.chatUndo(undoTurn.turnId);
+	assert.match(restarted.transcriptDigest(), /被用户撤销/);
+	restarted.dispose();
+	const chatFile = path.join(root, 'agent', 'chat.json');
+	const saved = JSON.parse(fs.readFileSync(chatFile, 'utf8'));
+	fs.writeFileSync(chatFile, JSON.stringify({ ...saved, transcript: [null, 42, ...saved.transcript] }));
+	const tolerant = new Agent({ agentDir: path.join(root, 'agent'), store, settings, secrets, emit: () => {} });
+	assert.match(tolerant.transcriptDigest(), /报销/);
+	assert.ok(tolerant.turnSeq >= undoTurn.turnId); // 编号接着往下排
+	tolerant.clearChat();
+	tolerant.dispose();
+	step('对话记录保存：重启后可读回，并让模型接上之前的上下文；失败轮次不记、撤销会标明');
+
+	// API Key：不以明文出现在任何配置文件里；旧版写在 models.json 里的明文密钥启动时会被搬走并加密
+	const readAll = (dir) => fs.readFileSync(path.join(dir, 'models.json'), 'utf8') + fs.readFileSync(path.join(dir, 'keys.json'), 'utf8');
+	assert.ok(!readAll(path.join(root, 'agent')).includes('sk-test'));
+	const legacyDir = path.join(root, 'legacy-agent');
+	fs.mkdirSync(legacyDir);
+	fs.writeFileSync(path.join(legacyDir, 'models.json'), JSON.stringify({ providers: { old: { name: '旧', baseUrl, api: 'openai-completions', apiKey: 'sk-legacy-key', models: [{ id: 'm' }] } } }));
+	const legacy = new Agent({ agentDir: legacyDir, store, settings, secrets, emit: () => {} });
+	assert.ok(!readAll(legacyDir).includes('sk-legacy-key'));
+	assert.equal(legacy.getKey('old'), 'sk-legacy-key');
+	assert.equal((await legacy.listProviders())[0].hasKey, true);
+	assert.equal((await legacy.testModel('old/m')).ok, true);
+	assert.equal(auths.at(-1), 'Bearer sk-legacy-key'); // 发给模型服务的是真实密钥
+	assert.ok(!Object.values(process.env).includes('sk-legacy-key')); // 密钥不进环境变量
+	legacy.dispose();
+	step('API Key 加密保存，旧的明文密钥自动迁移，不进环境变量');
+
+	// 钥匙串出问题时：加密失败不影响启动（退回明文）；解不开时编辑服务不会删掉已存的密钥
+	const brokenDir = path.join(root, 'broken-agent');
+	fs.mkdirSync(brokenDir);
+	fs.writeFileSync(path.join(brokenDir, 'models.json'), JSON.stringify({ providers: { b: { name: 'B', baseUrl, api: 'openai-completions', apiKey: 'sk-b', models: [{ id: 'm' }] } } }));
+	const failing = { encrypt: () => { throw new Error('钥匙串被拒绝'); }, decrypt: () => { throw new Error('钥匙串被拒绝'); } };
+	const noEncrypt = new Agent({ agentDir: brokenDir, store, settings, secrets: failing, emit: () => {} });
+	assert.equal(noEncrypt.getKey('b'), 'sk-b');
+	noEncrypt.dispose();
+	fs.writeFileSync(path.join(brokenDir, 'keys.json'), JSON.stringify({ b: { enc: true, value: 'xxxx' } }));
+	const locked = new Agent({ agentDir: brokenDir, store, settings, secrets: failing, emit: () => {} });
+	assert.equal(locked.getKey('b'), '');
+	await locked.saveProvider({ id: 'b', name: 'B2', baseUrl, api: 'openai-completions', models: [{ id: 'm' }] });
+	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(brokenDir, 'keys.json'), 'utf8')).b, { enc: true, value: 'xxxx' });
+	locked.dispose();
+	// keys.json 损坏：先备份再继续，不会悄悄覆盖
+	fs.writeFileSync(path.join(brokenDir, 'keys.json'), '{"b": {"enc": tru');
+	const corrupt = new Agent({ agentDir: brokenDir, store, settings, secrets, emit: () => {} });
+	assert.ok(fs.readdirSync(brokenDir).some((f) => f.startsWith('keys.json.broken-')));
+	corrupt.dispose();
+	step('钥匙串失败不影响启动、不误删密钥，密钥文件损坏时先备份');
+
+	// 内置服务商只填 API Key：models.json 里不留空条目（pi 不接受），但服务列表和可用模型里都有它
+	const builtinDir = path.join(root, 'builtin-agent');
+	fs.mkdirSync(builtinDir);
+	fs.writeFileSync(path.join(builtinDir, 'models.json'), JSON.stringify({ providers: { deepseek: { apiKey: 'sk-old-plain' } } }));
+	const bi = new Agent({ agentDir: builtinDir, store, settings, secrets, emit: () => {} });
+	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(builtinDir, 'models.json'), 'utf8')).providers, {});
+	assert.ok((await bi.listProviders()).some((p) => p.id === 'deepseek' && p.kind === 'builtin' && p.hasKey));
+	assert.ok((await bi.listModels()).some((m) => m.provider === 'deepseek' && m.configured));
+	await bi.saveProvider({ id: 'deepseek', apiKey: 'sk-new' });
+	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(builtinDir, 'models.json'), 'utf8')).providers, {});
+	assert.equal(bi.getKey('deepseek'), 'sk-new');
+	await bi.deleteProvider('deepseek');
+	assert.ok(!(await bi.listProviders()).some((p) => p.id === 'deepseek'));
+	bi.dispose();
+	step('内置服务商只填密钥时配置有效，可在列表里看到和删除');
+
+	// 手动排序：挪到另一条前面 / 后面，并跟随它的分组
+	const s = addDays(today(), 40);
+	const ids = ['一', '二', '三'].map((text, i) => store.addTodo(s, { text, tag: i === 2 ? '丙' : '' }).id);
+	const order = () => store.getDay(s).todos.map((t) => t.text).join('');
+	assert.equal(order(), '三二一');
+	store.moveTodo(s, ids[0], ids[2], false);
+	assert.equal(order(), '一三二');
+	assert.equal(store.getDay(s).todos[0].tag, '丙');
+	store.moveTodo(s, ids[0], ids[1], true);
+	assert.equal(order(), '三二一');
+	assert.equal(store.getDay(s).todos[2].tag, '');
+	fs.rmSync(store.dayFile(s));
+	step('手动排序：挪动位置并跟随分组');
+
+	// 应用改名：旧数据目录整体迁到新目录，设置里的数据路径跟着改
+	const oldDir = path.join(root, 'Toduo');
+	const newDir = path.join(root, 'Jinrishi');
+	fs.mkdirSync(path.join(oldDir, 'data/days'), { recursive: true });
+	fs.writeFileSync(path.join(oldDir, 'data/days/2026-01-01.json'), '{}');
+	fs.writeFileSync(path.join(oldDir, 'settings.json'), JSON.stringify({ dataDir: path.join(oldDir, 'data'), theme: 'dark' }));
+	assert.equal(migrateUserDir(oldDir, newDir), true);
+	assert.ok(!fs.existsSync(oldDir) && fs.existsSync(path.join(newDir, 'data/days/2026-01-01.json')));
+	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(newDir, 'settings.json'), 'utf8')), { dataDir: path.join(newDir, 'data'), theme: 'dark' });
+	assert.equal(migrateUserDir(oldDir, newDir), false);
+	// 改名失败（目标位置被一个普通文件占住）：抛错，旧目录和其中的设置保持原样
+	const old2 = path.join(root, 'Toduo2');
+	const blocked = path.join(root, 'blocked', 'Jinrishi');
+	fs.mkdirSync(old2);
+	fs.writeFileSync(path.join(root, 'blocked'), 'x');
+	const original = JSON.stringify({ dataDir: path.join(old2, 'data') });
+	fs.writeFileSync(path.join(old2, 'settings.json'), original);
+	assert.throws(() => migrateUserDir(old2, blocked));
+	assert.equal(fs.readFileSync(path.join(old2, 'settings.json'), 'utf8'), original);
+	step('应用改名：旧数据目录迁移到新目录，失败时原样保留');
 
 	// 更换数据目录：复制后两边文件数一致，原目录不动；目标已有数据时拒绝覆盖
 	const from = settings.get().dataDir;

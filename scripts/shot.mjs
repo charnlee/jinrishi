@@ -1,6 +1,6 @@
 // 界面截图检查：用临时数据目录和假模型服务启动真实应用，依次操作并截图。
 // 用法：npx electron scripts/shot.mjs <输出目录>
-// 设置环境变量 TODUO_DEMO=1 时改为生成 README 用的展示截图（npm run readme-shots）。
+// 设置环境变量 JINRISHI_DEMO=1 时改为生成 README 用的展示截图（npm run readme-shots）。
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,10 +9,11 @@ import { startFakeModel } from './fake-model.mjs';
 
 const out = path.resolve(process.argv[2] || 'shots');
 fs.mkdirSync(out, { recursive: true });
-const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toduo-shot-'));
-process.env.TODUO_USER_DIR = userDir;
+const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jinrishi-shot-'));
+process.env.JINRISHI_USER_DIR = userDir;
+process.env.JINRISHI_PLAIN_KEYS = '1'; // 截图不碰系统钥匙串
 const fake = await startFakeModel();
-const demo = process.env.TODUO_DEMO === '1';
+const demo = process.env.JINRISHI_DEMO === '1';
 
 const pad = (n) => String(n).padStart(2, '0');
 const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

@@ -1,5 +1,5 @@
 {
-  "name": "toduo-app",
+  "name": "jinrishi",
   "private": true,
   "version": "0.1.0",
   "description": "轻量待办桌面应用：每日待办、AI 日报与周报、可操控应用的对话侧边栏",
@@ -11,9 +11,10 @@
     "start": "vite build && electron .",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
+    "real": "node scripts/real-model.mjs",
     "icon": "electron scripts/icon.mjs",
     "shots": "vite build && electron scripts/shot.mjs shots",
-    "readme-shots": "vite build && TODUO_DEMO=1 electron scripts/shot.mjs docs/screenshots",
+    "readme-shots": "vite build && JINRISHI_DEMO=1 electron scripts/shot.mjs docs/screenshots",
     "pack": "vite build && electron-builder --dir",
     "dist": "vite build && electron-builder"
   },
@@ -46,7 +47,7 @@
     "@earendil-works/pi-tui": "file:./vendor/pi/tarballs/earendil-works-pi-tui-1.9.0-fd5d6e78e049.tgz"
   },
   "build": {
-    "appId": "app.toduo.desktop",
+    "appId": "app.jinrishi.desktop",
     "productName": "今日事",
     "artifactName": "Jinrishi-${version}-${arch}.${ext}",
     "directories": {

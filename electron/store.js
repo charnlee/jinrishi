@@ -47,7 +47,8 @@ export const parseDate = (s) => {
 	return new Date(y, m - 1, d);
 };
 export const today = () => fmtDate(new Date());
-export const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(parseDate(s).getTime());
+// 格式化回去必须和原字符串一致：挡住 2025-02-30 这种会被 Date 自动进位成别的日子的日期
+export const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && fmtDate(parseDate(s)) === s;
 export const addDays = (s, n) => {
 	const d = parseDate(s);
 	d.setDate(d.getDate() + n);
@@ -99,6 +100,30 @@ export class SettingsStore {
 		writeFileAtomic(this.file, JSON.stringify(next, null, 2));
 		return next;
 	}
+}
+
+/**
+ * 应用改名后的一次性迁移：新的应用数据目录还不存在、旧的存在时，把旧目录整个改名过来，
+ * 并把设置里指向旧目录的数据路径改成新路径。返回是否做了迁移。
+ */
+export function migrateUserDir(oldDir, newDir) {
+	if (fs.existsSync(newDir) || !fs.existsSync(oldDir)) return false;
+	// 先在原地改好设置里的数据路径，再整体改名；改名失败就把设置恢复原样，旧目录保持可用
+	const file = path.join(oldDir, 'settings.json');
+	let original = null;
+	try {
+		original = fs.readFileSync(file, 'utf8');
+	} catch {}
+	const saved = original ? readJson(file, null) : null;
+	const rewrite = saved && typeof saved.dataDir === 'string' && (saved.dataDir === oldDir || saved.dataDir.startsWith(oldDir + path.sep));
+	if (rewrite) writeFileAtomic(file, JSON.stringify({ ...saved, dataDir: newDir + saved.dataDir.slice(oldDir.length) }, null, 2));
+	try {
+		fs.renameSync(oldDir, newDir);
+	} catch (e) {
+		if (rewrite) writeFileAtomic(file, original);
+		throw e;
+	}
+	return true;
 }
 
 // ---- 更换数据目录 ----
@@ -164,19 +189,25 @@ export class Store {
 	 */
 	load(date) {
 		let day = this.rawDay(date);
+		const isNew = !day;
 		if (day) {
 			if (!Array.isArray(day.groups)) day.groups = [];
-			return day;
-		}
-		day = { date, nextId: 1, groups: [], todos: [] };
+		} else day = { date, nextId: 1, groups: [], todos: [] };
 		if (date < today()) return day;
+		// 顺延按「这一天有没有做过顺延」判断，而不是按文件在不在：
+		// 提前给明天加了待办（文件已经建好），到了明天照样要把前一天没做完的带过来
+		const needCarry = date === today() && this.getSettings().autoCarry && !day.carryDone;
+		if (!isNew && !needCarry) return day;
 		const prevDate = this.listDayDates()
 			.filter((d) => d < date)
 			.pop();
 		const prev = prevDate && this.rawDay(prevDate);
-		if (!prev) return day;
-		day.groups = [...new Set([...(prev.groups || []), ...prev.todos.map((t) => t.tag).filter(Boolean)])];
-		if (date === today() && this.getSettings().autoCarry) this.carryInto(day, prev, prevDate);
+		if (prev && isNew) day.groups = [...new Set([...(prev.groups || []), ...prev.todos.map((t) => t.tag).filter(Boolean)])];
+		if (needCarry) {
+			day.carryDone = true;
+			if (prev) this.carryInto(day, prev, prevDate);
+			if (!isNew || day.todos.length) this.saveDay(day);
+		}
 		return day;
 	}
 	getDay(date) {
@@ -258,6 +289,22 @@ export class Store {
 				todo.doneAt = patch.done ? new Date().toISOString() : '';
 			}
 			if (!todo.text) throw new Error('待办内容不能为空');
+			return todo;
+		});
+	}
+	/**
+	 * 手动排序：把一条待办挪到另一条的前面或后面，并归到那一条所在的分组。
+	 * 列表里未完成排在已完成前面，所以这里的先后只在同一状态的待办之间体现。
+	 */
+	moveTodo(date, id, targetId, after = false) {
+		return this.mutate(date, (day) => {
+			const from = day.todos.findIndex((t) => t.id === id);
+			const target = day.todos.find((t) => t.id === targetId);
+			if (from < 0 || !target) throw new Error(`${date} 没有这条待办`);
+			if (id === targetId) return day.todos[from];
+			const [todo] = day.todos.splice(from, 1);
+			todo.tag = target.tag;
+			day.todos.splice(day.todos.indexOf(target) + (after ? 1 : 0), 0, todo);
 			return todo;
 		});
 	}

@@ -27,6 +27,9 @@ export function ReportView({ type, date, day, slot, hasModel, onOpenSettings }: 
 			if (!alive) return;
 			setKey(r.key);
 			setReport(r.report);
+			// 切走时这篇报告还在生成：恢复「生成中」和已经写出来的部分
+			setGenerating(r.generating);
+			setStream(r.partial);
 			setLoading(false);
 		});
 		return () => {

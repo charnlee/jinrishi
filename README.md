@@ -128,6 +128,7 @@ npm run dev            # 开发模式，界面改动即时刷新
 npm run typecheck      # 类型检查
 npm run smoke          # 不开界面，用本地假模型把数据层、AI 内核和工具整条链路跑一遍
 npm run shots          # 用假模型启动真实应用，自动操作并截图检查
+npm run real           # 用真实模型跑一遍核心流程（需在 .env 里写 deepseek_api_key）
 npm run readme-shots   # 重新生成本页用到的截图
 npm run icon           # 由 build/icon.svg 重新生成应用图标
 ```
@@ -148,9 +149,9 @@ npm run icon           # 由 build/icon.svg 重新生成应用图标
 <details>
 <summary>数据存放位置</summary>
 
-设置和模型配置在系统的应用数据目录下（macOS 为 `~/Library/Application Support/Toduo`）。待办和报告默认在其中的 `data/`，可在设置里改到别处。
+设置和模型配置在系统的应用数据目录下（macOS 为 `~/Library/Application Support/Jinrishi`）。待办和报告默认在其中的 `data/`，可在设置里改到别处。
 
-API Key 以明文保存在本机的配置文件里，文件权限限制为仅当前用户可读，没有加密。
+API Key 用系统钥匙串加密后保存在本机，配置文件里不出现明文；系统不支持加密时退回为仅当前用户可读的明文文件。对话记录也保存在这个目录下，点「新对话」会清空。
 
 </details>
 

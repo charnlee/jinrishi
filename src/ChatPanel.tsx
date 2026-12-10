@@ -73,7 +73,7 @@ function BotMessage({ message, showTrace, dispatch, onOpenSettings }: { message:
 			await api.chatUndo(message.turnId);
 			dispatch({ type: 'undone', turnId: message.turnId });
 		} catch (e) {
-			dispatch({ type: 'fail', message: errorText(e) });
+			dispatch({ type: 'undoFailed', turnId: message.turnId, message: errorText(e) });
 		}
 	};
 	return (
@@ -94,7 +94,7 @@ function BotMessage({ message, showTrace, dispatch, onOpenSettings }: { message:
 			{message.error && (
 				<div className="notice err selectable">
 					{message.error}{' '}
-					{message.error !== '已停止' && (
+					{message.error !== '已停止' && message.error !== '已中断' && !message.error.includes('撤销') && (
 						<button className="link" onClick={onOpenSettings}>
 							检查模型设置
 						</button>

@@ -3,3 +3,7 @@ dist/
 release/
 *.log
 .DS_Store
+
+# 本地密钥
+.env
+.env.*
