@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { addDays, api, shortDate, type Day, type ModelInfo, type NavigateEvent, type ReportEvent, type ReportType, type Settings, type Tab, type Week } from './api';
 import { useChat } from './chat';
 import { ChatPanel } from './ChatPanel';
@@ -37,12 +37,17 @@ export function App() {
 		setModels(list);
 		return list;
 	}, []);
+	const shownDate = useRef('');
 	const loadData = useCallback(async (d: string) => {
 		const [nextDay, nextWeek] = await Promise.all([api.getDay(d), api.getWeek(d)]);
-		transition(() => {
+		const apply = () => {
 			setDay(nextDay);
 			setWeek(nextWeek);
-		});
+		};
+		// 换了一天：整页淡入淡出；同一天的数据刷新（勾选、增删、拖动）交给列表自己的动画
+		if (shownDate.current === nextDay.date) apply();
+		else transition(apply);
+		shownDate.current = nextDay.date;
 	}, []);
 
 	// 启动：读设置、定位到今天。窗口重新获得焦点时检查是否已跨天。
