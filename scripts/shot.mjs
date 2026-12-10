@@ -1,5 +1,6 @@
 // 界面截图检查：用临时数据目录和假模型服务启动真实应用，依次操作并截图。
 // 用法：npx electron scripts/shot.mjs <输出目录>
+// 设置环境变量 TODUO_DEMO=1 时改为生成 README 用的展示截图（npm run readme-shots）。
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,6 +12,7 @@ fs.mkdirSync(out, { recursive: true });
 const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toduo-shot-'));
 process.env.TODUO_USER_DIR = userDir;
 const fake = await startFakeModel();
+const demo = process.env.TODUO_DEMO === '1';
 
 const pad = (n) => String(n).padStart(2, '0');
 const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -34,7 +36,7 @@ write(path.join(userDir, 'data/days', `${today}.json`), {
 		{ id: 5, text: '参加 Q1 需求评审', tag: '规划', done: true, note: '', createdAt: iso(9, 8), doneAt: iso(15, 5) },
 	],
 });
-write(path.join(userDir, 'agent/models.json'), { providers: { fake: { name: '假服务', baseUrl: fake.baseUrl, api: 'openai-completions', apiKey: 'sk-test', models: [{ id: 'fake-model', name: 'fake-model', input: ['text'], contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } });
+write(path.join(userDir, 'agent/models.json'), { providers: { [demo ? 'demo' : 'fake']: { name: demo ? '演示' : '假服务', baseUrl: fake.baseUrl, api: 'openai-completions', apiKey: 'sk-test', models: [{ id: 'fake-model', name: demo ? 'demo-model' : 'fake-model', input: ['text'], contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } });
 write(path.join(userDir, 'settings.json'), { quickAddShortcut: '' });
 
 await import('../electron/main.js');
@@ -66,10 +68,65 @@ app.whenReady().then(async () => {
 		errors.push('timeout waiting for idle');
 	};
 
+	const enter = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+	const say = async (text) => {
+		await type('.chat-box textarea', text);
+		await js(`document.querySelector('.send').click()`);
+	};
+	const toggleChat = () => js(`document.querySelector('[aria-label="打开或关闭助手"]').click()`);
+	const toggleTheme = () => js(`document.querySelector('[aria-label="切换浅色 / 深色主题"]').click()`);
+	// README 展示截图：每张图突出一个功能
+	const demoFlow = async () => {
+		await sleep(800);
+		await click('.btn', '新建分组');
+		await sleep(200);
+		await type('.tgroup-head.creating input', '个人');
+		await enter('.tgroup-head.creating input');
+		await sleep(500);
+		await type('.tgroup-add input', '预约体检');
+		await enter('.tgroup-add input');
+		await sleep(400);
+		await js(`document.activeElement.blur()`);
+		await js(`document.querySelector('[aria-label="折叠分组「规划」"]').click()`);
+		await sleep(500);
+		await shot('todo');
+		await toggleChat();
+		await say('加一条：周五前提交报销单');
+		await waitIdle();
+		await say('把接口文档那条删掉');
+		await sleep(1500);
+		await js(`document.activeElement.blur()`);
+		await shot('chat-tools');
+		await click('.step-ask .btn', '拒绝');
+		await waitIdle();
+		await js(`document.querySelector('[aria-label="新对话"]').click()`);
+		await sleep(400);
+		await say('今天还剩什么没做？');
+		await waitIdle();
+		await js(`document.activeElement.blur()`);
+		await sleep(600);
+		await shot('chat-markdown');
+		await toggleTheme();
+		await sleep(500);
+		await shot('dark');
+		await toggleTheme();
+		await toggleChat();
+		await click('.seg button', '日报');
+		await sleep(400);
+		await click('.btn', '生成日报');
+		for (let i = 0; i < 60 && !(await js(`[...document.querySelectorAll('.btn')].some((b) => b.textContent.includes('复制'))`)); i++) await sleep(150);
+		await sleep(500);
+		await shot('report');
+		await js(`document.querySelector('[aria-label="设置"]').click()`);
+		await sleep(800);
+		await shot('settings');
+	};
+
 	try {
+		if (demo) return await demoFlow();
 		await sleep(800);
 		await shot('1-todo');
-		const enter = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+		const enter_ = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
 		await js(`document.querySelector('[aria-label="折叠分组「团队」"]').click()`);
 		await click('.btn', '新建分组');
 		await sleep(200);
@@ -128,9 +185,10 @@ app.whenReady().then(async () => {
 		await shot('11-chat-wide');
 	} catch (e) {
 		errors.push(String(e.stack || e));
+	} finally {
+		console.log(errors.length ? `ERRORS:\n${errors.join('\n')}` : 'no errors');
+		fake.close();
+		fs.rmSync(userDir, { recursive: true, force: true });
+		app.exit(errors.length ? 1 : 0);
 	}
-	console.log(errors.length ? `ERRORS:\n${errors.join('\n')}` : 'no errors');
-	fake.close();
-	fs.rmSync(userDir, { recursive: true, force: true });
-	app.exit(errors.length ? 1 : 0);
 });

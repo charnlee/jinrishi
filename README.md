@@ -1,52 +1,144 @@
-# 今日事（toduo-app）
+<div align="center">
 
-轻量待办桌面应用：每天记待办，AI 生成日报和周报，对话侧边栏可以直接操控应用。
+# 今日事 Jinrishi
 
-AI 内核是 [pi](https://pi.dev)，以安装包的形式放在 `vendor/pi/` 里随应用一起分发，不依赖本机安装的 pi，也不读取 `~/.pi` 的配置。
+**记下今天的事，日报和周报交给 AI。**
 
-## 运行
+一个轻量的桌面待办应用：每天一页待办，一键生成日报、周报，<br>
+还有一个能直接动手操作应用的对话助手。数据全部存在你自己的电脑上。
+
+![今日事主界面：待办分组与对话助手](docs/screenshots/chat-tools.png)
+
+</div>
+
+## 为什么做这个
+
+写日报、周报的时候，最费劲的不是写，而是回忆「我这周到底干了什么」。
+
+今日事的思路很简单：平时只管随手记待办、勾完成，顺手写一句结果；到了要交报告的时候，AI 根据这些记录直接写好，你只需要看一眼、改两句、复制走。
+
+## 功能
+
+### 每天一页待办
+
+- **分组与折叠**：按项目分组，可折叠、改名、拖拽移动；分组会自动延续到第二天
+- **自动顺延**：没做完的事第二天自动带过来，并标出已经顺延了几天
+- **完成备注**：勾完成时写一句结果，日报会因此具体得多
+- **月历**：哪天有事没做完一目了然，点一下就跳过去
+
+![待办分组](docs/screenshots/todo.png)
+
+### 一键日报、周报
+
+根据当天（或当周）的待办、完成备注和已有日报生成报告。报告模板可以自己改，生成后可以继续编辑、重新生成、一键复制。
+
+![AI 生成的日报](docs/screenshots/report.png)
+
+### 能动手的对话助手
+
+不只是聊天——助手可以通过工具直接操作应用：添加和完成待办、生成报告、切换页面、修改设置。
+
+- **过程可见**：每一步调用了什么工具、传了什么参数、结果如何，都能展开查看
+- **危险操作先确认**：删除待办、修改设置默认会先问你，每类操作的权限都可以单独调整
+- **可以撤销**：助手做的改动一键撤回
+
+![对话助手的回复](docs/screenshots/chat-markdown.png)
+
+### 浅色与深色
+
+| 深色主题 | 设置 |
+|---|---|
+| ![深色主题](docs/screenshots/dark.png) | ![设置页](docs/screenshots/settings.png) |
+
+## 你的数据只在本机
+
+- 待办是每天一个 JSON 文件，报告是 Markdown 文件，随时可以用别的工具打开
+- 数据目录可以自己指定，比如放进网盘同步的文件夹
+- 没有账号、没有云端；只有在生成报告或使用助手时，相关内容才会发给**你自己配置的**模型服务
+
+## 模型
+
+自带 AI 内核，不需要另外安装任何东西。模型由你自己接入：
+
+- 任何 OpenAI 或 Anthropic 兼容的接口（填 Base URL 和 API Key）
+- 或者给内置的服务商直接填 API Key
+
+对话和写报告可以分别选用不同的模型。
+
+## 开始使用
+
+目前还没有发布安装包，需要从源码运行（需要 Node.js 22.12 或更高版本）：
 
 ```sh
-npm install --ignore-scripts   # pi 从 vendor/pi 安装
-npm run dev                    # 开发模式，界面改动即时刷新
-npm start                      # 构建界面后启动
+git clone https://github.com/charnlee/jinrishi.git
+cd jinrishi
+npm install --ignore-scripts
+npm start
 ```
 
-第一次使用先到「设置 › 模型」添加一个模型服务（自定义接口，或给内置服务商填 API Key），日报周报和对话才能用。
+首次启动时会自动下载 Electron 运行环境，需要等一会儿。
 
-## 检查
+打开后，到 **设置 › 模型** 添加一个模型服务，日报、周报和助手就可以用了。
+
+想打成独立应用：
 
 ```sh
-npm run typecheck   # 界面的类型检查
-npm run smoke       # 不开界面，用本地假模型把数据层、pi、工具整条链路跑一遍
-npm run shots       # 用假模型启动真实应用，自动操作并截图到 shots/
+npm run pack   # 应用目录，输出到 release/
+npm run dist   # 安装包（macOS 为 dmg）
 ```
 
-## 打包
+> 打出来的应用目前没有图标和代码签名。只在 macOS 上实际运行过，Windows 和 Linux 尚未验证。
+
+### 快捷键
+
+| 快捷键 | 作用 |
+|---|---|
+| `⌘N` | 新建待办 |
+| `⌘1` / `⌘2` / `⌘3` | 待办 / 日报 / 周报 |
+| `⌘L` | 打开或关闭助手 |
+| `⌘,` | 设置 |
+| `⌥Space` | 全局快速添加（可在设置里修改） |
+
+## 接下来
+
+- [ ] 让其他 Agent 接入（MCP 等方式）：在别处干活的 Agent 可以主动把待办和完成的工作记进来
+- [ ] 菜单栏常驻，需要时才打开主界面
+- [ ] 安装包、应用图标和签名
+
+## 开发
 
 ```sh
-npm run pack   # 打出未签名的应用目录 release/<平台>/
-npm run dist   # 打出安装包（macOS 为 dmg）
+npm run dev            # 开发模式，界面改动即时刷新
+npm run typecheck      # 类型检查
+npm run smoke          # 不开界面，用本地假模型把数据层、AI 内核和工具整条链路跑一遍
+npm run shots          # 用假模型启动真实应用，自动操作并截图检查
+npm run readme-shots   # 重新生成本页用到的截图
 ```
 
-目前没有应用图标，也没有代码签名。
-
-## 结构
+本页的截图由 `npm run readme-shots` 用演示数据和本地假模型自动生成。
 
 | 路径 | 内容 |
 |---|---|
 | `electron/store.js` | 数据层：每天一个 JSON、每篇报告一个 Markdown、设置 |
-| `electron/agent.js` | 封装 pi：模型服务配置、写报告、带工具的对话、确认与撤销 |
-| `electron/tools.js` | 对话里模型可调用的 11 个工具 |
-| `electron/main.js` | 窗口、全局快捷键、IPC |
+| `electron/agent.js` | 封装 AI 内核：模型服务配置、写报告、带工具的对话、确认与撤销 |
+| `electron/tools.js` | 助手可以调用的工具 |
+| `electron/main.js` | 窗口、全局快捷键、进程间通信 |
 | `src/` | 界面（React + TypeScript） |
-| `vendor/pi/` | pi 的安装包，由 pi 仓库的 `scripts/pack-packages.mjs` 生成 |
+| `vendor/pi/` | AI 内核 pi 的安装包 |
 
-## 数据位置
+技术栈：Electron、React、TypeScript、Vite。
 
-设置、模型配置（含 API Key，明文保存、仅当前用户可读）在系统的应用数据目录下（macOS 为 `~/Library/Application Support/Toduo`）。待办和报告默认在其中的 `data/`，可在设置里改到别处。
+<details>
+<summary>数据存放位置</summary>
 
-## 升级内置的 pi
+设置和模型配置在系统的应用数据目录下（macOS 为 `~/Library/Application Support/Toduo`）。待办和报告默认在其中的 `data/`，可在设置里改到别处。
+
+API Key 以明文保存在本机的配置文件里，文件权限限制为仅当前用户可读，没有加密。
+
+</details>
+
+<details>
+<summary>升级内置的 pi</summary>
 
 在 pi 仓库里构建后重新打包，再让本项目指向新的安装包：
 
@@ -57,6 +149,8 @@ node scripts/use-local-packages.mjs --manifest <本项目>/vendor/pi/manifest.js
 cd <本项目> && npm install --ignore-scripts
 ```
 
-## 第三方组件
+</details>
 
-AI 内核使用 pi（`@earendil-works/pi-coding-agent`）（MIT 许可证，Copyright (c) 2026 Earendil Inc.），以打包好的 tarball 形式放在 `vendor/pi`，许可证全文见 `vendor/pi/LICENSE`。
+## 致谢
+
+AI 内核使用 [pi](https://github.com/earendil-works/pi)（`@earendil-works/pi-coding-agent`，MIT 许可证，Copyright (c) 2026 Earendil Inc.），以打包好的安装包形式放在 `vendor/pi` 随应用分发，许可证全文见 `vendor/pi/LICENSE`。

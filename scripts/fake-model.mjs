@@ -21,8 +21,9 @@ export async function startFakeModel() {
 				send({ role: 'assistant', content: '处理好了。' });
 				send({}, 'stop');
 			} else if (lastText.includes('请写')) {
-				send({ role: 'assistant', content: '# 日报\n\n## 今日完成\n' });
+				send({ role: 'assistant', content: '# 工作日报\n\n## 今日完成\n' });
 				send({ content: '1. 订单导出功能提测' });
+				send({ content: '，遗留 2 个样式问题待修复\n2. 参加 Q1 需求评审，确认了导出功能的排期\n\n## 进行中\n- **接口文档**：更新订单导出的接口文档（已顺延 1 天）\n- **样式问题**：修复导出页的 2 个样式问题\n\n## 明日计划\n- 收掉样式问题，补完接口文档\n- 准备周五的迭代复盘材料\n\n## 风险与需要协助\n- 接口文档已顺延一次，再拖会影响联调，需要明天上午完成' });
 				send({}, 'stop');
 			} else if (lastText.includes('还剩')) {
 				const reply = '今天还有 **3 件事**没完成，建议按这个顺序处理：\n\n1. 修复导出页的 2 个样式问题\n   - 表头错位\n   - 按钮在窄屏下换行\n2. 准备周五的迭代复盘材料\n3. 周五前提交报销单\n\n| 事项 | 项目 | 预计 |\n| --- | --- | --- |\n| 样式问题 | 订单导出 | 1 小时 |\n| 复盘材料 | 团队 | 2 小时 |\n\n> 其中 *样式问题* 已顺延过一次，最好今天收掉。\n\n可以用 `#项目` 给待办归类，例如：\n\n```text\n写复盘提纲 #团队\n```\n\n- [x] 订单导出功能提测\n- [ ] 复盘材料\n\n详见 https://example.com/docs 。';
