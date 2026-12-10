@@ -11,6 +11,7 @@
     "start": "vite build && electron .",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
+    "icon": "electron scripts/icon.mjs",
     "shots": "vite build && electron scripts/shot.mjs shots",
     "readme-shots": "vite build && TODUO_DEMO=1 electron scripts/shot.mjs docs/screenshots",
     "pack": "vite build && electron-builder --dir",

@@ -234,6 +234,8 @@ else {
 		}
 	});
 	app.whenReady().then(() => {
+		// 开发时（未打包）程序坞显示的是 Electron 默认图标，换成应用图标；打包后由安装包自带。
+		if (!app.isPackaged) app.dock?.setIcon(path.join(path.dirname(fileURLToPath(import.meta.url)), '../build/icon.png'));
 		const userDir = app.getPath('userData');
 		settings = new SettingsStore(path.join(userDir, 'settings.json'), path.join(userDir, 'data'));
 		store = new Store(() => settings.get());

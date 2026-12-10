@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="build/icon.png" width="128" alt="今日事图标">
+
 # 今日事 Jinrishi
 
 **记下今天的事，日报和周报交给 AI。**
@@ -87,7 +89,7 @@ npm run pack   # 应用目录，输出到 release/
 npm run dist   # 安装包（macOS 为 dmg）
 ```
 
-> 打出来的应用目前没有图标和代码签名。只在 macOS 上实际运行过，Windows 和 Linux 尚未验证。
+> 打出来的应用目前没有代码签名。只在 macOS 上实际运行过，Windows 和 Linux 尚未验证。
 
 ### 快捷键
 
@@ -103,7 +105,7 @@ npm run dist   # 安装包（macOS 为 dmg）
 
 - [ ] 让其他 Agent 接入（MCP 等方式）：在别处干活的 Agent 可以主动把待办和完成的工作记进来
 - [ ] 菜单栏常驻，需要时才打开主界面
-- [ ] 安装包、应用图标和签名
+- [ ] 安装包和签名
 
 ## 开发
 
@@ -113,6 +115,7 @@ npm run typecheck      # 类型检查
 npm run smoke          # 不开界面，用本地假模型把数据层、AI 内核和工具整条链路跑一遍
 npm run shots          # 用假模型启动真实应用，自动操作并截图检查
 npm run readme-shots   # 重新生成本页用到的截图
+npm run icon           # 由 build/icon.svg 重新生成应用图标
 ```
 
 本页的截图由 `npm run readme-shots` 用演示数据和本地假模型自动生成。
