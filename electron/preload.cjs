@@ -5,6 +5,7 @@ const INVOKE = new Set([
 	'state:init',
 	'day:get',
 	'week:get',
+	'month:get',
 	'todo:add',
 	'todo:update',
 	'todo:remove',

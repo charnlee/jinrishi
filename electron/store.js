@@ -225,6 +225,19 @@ export class Store {
 		return { start, end: addDays(start, 6), week: weekNumber(addDays(start, 3)), days };
 	}
 
+	/** 月历：从当月 1 号所在周的周首开始，固定 6 周 42 天。 */
+	monthSummary(date) {
+		const first = `${date.slice(0, 7)}-01`;
+		const start = weekStartOf(first, this.getSettings().weekStart);
+		const days = [];
+		for (let i = 0; i < 42; i++) {
+			const d = addDays(start, i);
+			const day = this.rawDay(d);
+			days.push({ date: d, total: day ? day.todos.length : 0, done: day ? day.todos.filter((t) => t.done).length : 0 });
+		}
+		return { month: date.slice(0, 7), days };
+	}
+
 	// ---- 报告 ----
 	reportKey(type, date) {
 		return type === 'weekly' ? weekStartOf(date, this.getSettings().weekStart) : date;

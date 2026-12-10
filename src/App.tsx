@@ -4,6 +4,7 @@ import { useChat } from './chat';
 import { ChatPanel } from './ChatPanel';
 import { IconChat, IconLeft, IconMoon, IconRight, IconSettings, IconSun } from './icons';
 import { transition } from './motion';
+import { Calendar } from './Calendar';
 import { ReportView } from './ReportView';
 import { SettingsView } from './SettingsView';
 import { TodoView } from './TodoView';
@@ -139,6 +140,7 @@ export function App() {
 			<aside className="sidebar" aria-label="日期与报告">
 				<div className="sidebar-top drag" />
 				<div className="sidebar-scroll">
+					<Calendar date={date} today={today} weekStart={settings.weekStart} dataDir={settings.dataDir} onPick={(d) => open(d)} />
 					<div>
 						<div className="sec-row">
 							<span className="sec">

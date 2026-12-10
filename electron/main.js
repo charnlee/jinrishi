@@ -108,6 +108,7 @@ function registerIpc() {
 
 	handle('day:get', (date) => store.getDay(assertDate(date)));
 	handle('week:get', (date) => store.weekSummary(assertDate(date)));
+	handle('month:get', (date) => store.monthSummary(assertDate(date)));
 	handle('todo:add', (date, input) => {
 		const todo = store.addTodo(assertDate(date), input);
 		changed(date);

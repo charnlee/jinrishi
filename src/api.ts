@@ -27,6 +27,10 @@ export interface Week {
 	week: number;
 	days: WeekDay[];
 }
+export interface Month {
+	month: string;
+	days: { date: string; total: number; done: number }[];
+}
 export type ReportType = 'daily' | 'weekly';
 export interface Report {
 	type: ReportType;
@@ -119,6 +123,7 @@ export const api = {
 	init: (): Promise<{ settings: Settings; today: string; shortcutOk: boolean }> => bridge.invoke('state:init'),
 	getDay: (date: string): Promise<Day> => bridge.invoke('day:get', date),
 	getWeek: (date: string): Promise<Week> => bridge.invoke('week:get', date),
+	getMonth: (date: string): Promise<Month> => bridge.invoke('month:get', date),
 	addTodo: (date: string, input: { text: string; tag?: string }): Promise<Todo> => bridge.invoke('todo:add', date, input),
 	updateTodo: (date: string, id: number, patch: Partial<Pick<Todo, 'text' | 'tag' | 'note' | 'done'>>): Promise<Todo> => bridge.invoke('todo:update', date, id, patch),
 	removeTodo: (date: string, id: number): Promise<boolean> => bridge.invoke('todo:remove', date, id),
