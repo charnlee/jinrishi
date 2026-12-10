@@ -69,6 +69,18 @@ app.whenReady().then(async () => {
 	try {
 		await sleep(800);
 		await shot('1-todo');
+		const enter = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+		await js(`document.querySelector('[aria-label="折叠分组「团队」"]').click()`);
+		await click('.btn', '新建分组');
+		await sleep(200);
+		await type('.tgroup-head.creating input', '个人');
+		await enter('.tgroup-head.creating input');
+		await sleep(500);
+		await type('.tgroup-add input', '预约体检');
+		await enter('.tgroup-add input');
+		await sleep(600);
+		console.log('groups', await js(`[...document.querySelectorAll('.tgroup')].map((g) => g.getAttribute('aria-label') + ':' + g.querySelectorAll('.todo').length + (g.querySelector('.tgroup-body.collapsed') ? '(折叠)' : '')).join(' | ')`));
+		await shot('1b-groups');
 			await js(`document.querySelector('[aria-label="打开或关闭助手"]').click()`);
 		await type('.chat-box textarea', '加一条：周五前提交报销单');
 		await js(`document.querySelector('.send').click()`);

@@ -101,6 +101,29 @@ export class SettingsStore {
 	}
 }
 
+// ---- 更换数据目录 ----
+const DATA_PARTS = ['days', 'reports'];
+const countFiles = (dir) => {
+	try {
+		return fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile() && /\.(json|md)$/.test(e.name)).length;
+	} catch {
+		return 0;
+	}
+};
+/** 目录里有多少个待办 / 报告文件。 */
+export const countData = (dir) => DATA_PARTS.reduce((n, part) => n + countFiles(path.join(dir, part)), 0);
+/** 把待办和报告复制到新目录；原目录不动。返回复制的文件数，数量对不上就抛错。 */
+export function copyData(from, to) {
+	const expected = countData(from);
+	for (const part of DATA_PARTS) {
+		const src = path.join(from, part);
+		if (fs.existsSync(src)) fs.cpSync(src, path.join(to, part), { recursive: true, errorOnExist: true, force: false });
+	}
+	const copied = countData(to);
+	if (copied !== expected) throw new Error(`复制后文件数不一致（应为 ${expected}，实际 ${copied}）`);
+	return copied;
+}
+
 export class Store {
 	/** @param {() => typeof DEFAULT_SETTINGS} getSettings */
 	constructor(getSettings) {
@@ -135,21 +158,31 @@ export class Store {
 	saveDay(day) {
 		writeFileAtomic(this.dayFile(day.date), JSON.stringify(day, null, 2));
 	}
-	/** 读取某天；如果是今天且还没有文件，按设置把上一个工作日未完成的事项顺延过来。 */
-	getDay(date) {
+	/**
+	 * 读取某天的原始数据。还没有文件时：今天及以后的日子沿用上一个有记录日子的分组；
+	 * 如果是今天，再按设置把未完成的事项顺延过来。
+	 */
+	load(date) {
 		let day = this.rawDay(date);
-		if (!day) {
-			day = { date, nextId: 1, todos: [] };
-			if (date === today() && this.getSettings().autoCarry) this.carryInto(day);
+		if (day) {
+			if (!Array.isArray(day.groups)) day.groups = [];
+			return day;
 		}
-		return this.present(day);
-	}
-	carryInto(day) {
+		day = { date, nextId: 1, groups: [], todos: [] };
+		if (date < today()) return day;
 		const prevDate = this.listDayDates()
-			.filter((d) => d < day.date)
+			.filter((d) => d < date)
 			.pop();
-		if (!prevDate) return;
-		const prev = this.rawDay(prevDate);
+		const prev = prevDate && this.rawDay(prevDate);
+		if (!prev) return day;
+		day.groups = [...new Set([...(prev.groups || []), ...prev.todos.map((t) => t.tag).filter(Boolean)])];
+		if (date === today() && this.getSettings().autoCarry) this.carryInto(day, prev, prevDate);
+		return day;
+	}
+	getDay(date) {
+		return this.present(this.load(date));
+	}
+	carryInto(day, prev, prevDate) {
 		const open = prev.todos.filter((t) => !t.done && !t.carriedTo);
 		if (!open.length) return;
 		for (const t of open) {
@@ -159,18 +192,52 @@ export class Store {
 		this.saveDay(prev);
 		this.saveDay(day);
 	}
+	/** 分组 = 待办的「项目」。顺序：显式建的分组在前，其余按待办里出现的先后。 */
+	groupsOf(day) {
+		return [...new Set([...(day.groups || []), ...day.todos.map((t) => t.tag).filter(Boolean)])];
+	}
 	present(day) {
 		return {
 			date: day.date,
+			groups: this.groupsOf(day),
 			todos: day.todos.map((t) => ({ ...t, carried: t.originDate ? Math.max(0, diffDays(day.date, t.originDate)) : 0 })),
 		};
 	}
 	mutate(date, fn) {
-		this.getDay(date); // 触发顺延，保证编号连续
-		const day = this.rawDay(date) || { date, nextId: 1, todos: [] };
+		const day = this.load(date);
 		const result = fn(day);
 		this.saveDay(day);
 		return result;
+	}
+	addGroup(date, name) {
+		const clean = String(name || '').trim();
+		if (!clean) throw new Error('分组名称不能为空');
+		return this.mutate(date, (day) => {
+			const all = this.groupsOf(day);
+			if (all.includes(clean)) throw new Error(`已经有「${clean}」这个分组`);
+			day.groups = [...all, clean]; // 新分组排在最后
+			return clean;
+		});
+	}
+	renameGroup(date, from, to) {
+		const clean = String(to || '').trim();
+		if (!clean) throw new Error('分组名称不能为空');
+		return this.mutate(date, (day) => {
+			const all = this.groupsOf(day);
+			if (!all.includes(from)) throw new Error(`没有「${from}」这个分组`);
+			if (clean !== from && all.includes(clean)) throw new Error(`已经有「${clean}」这个分组`);
+			day.groups = all.map((g) => (g === from ? clean : g));
+			for (const t of day.todos) if (t.tag === from) t.tag = clean;
+			return clean;
+		});
+	}
+	/** 删除分组：里面的待办保留，变成未分组。 */
+	removeGroup(date, name) {
+		return this.mutate(date, (day) => {
+			day.groups = this.groupsOf(day).filter((g) => g !== name);
+			for (const t of day.todos) if (t.tag === name) t.tag = '';
+			return true;
+		});
 	}
 	addTodo(date, { text, tag = '' }) {
 		const clean = String(text || '').trim();

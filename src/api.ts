@@ -13,6 +13,7 @@ export interface Todo {
 }
 export interface Day {
 	date: string;
+	groups: string[];
 	todos: Todo[];
 }
 export interface WeekDay {
@@ -126,6 +127,9 @@ export const api = {
 	getMonth: (date: string): Promise<Month> => bridge.invoke('month:get', date),
 	addTodo: (date: string, input: { text: string; tag?: string }): Promise<Todo> => bridge.invoke('todo:add', date, input),
 	updateTodo: (date: string, id: number, patch: Partial<Pick<Todo, 'text' | 'tag' | 'note' | 'done'>>): Promise<Todo> => bridge.invoke('todo:update', date, id, patch),
+	addGroup: (date: string, name: string): Promise<string> => bridge.invoke('group:add', date, name),
+	renameGroup: (date: string, from: string, to: string): Promise<string> => bridge.invoke('group:rename', date, from, to),
+	removeGroup: (date: string, name: string): Promise<boolean> => bridge.invoke('group:remove', date, name),
 	removeTodo: (date: string, id: number): Promise<boolean> => bridge.invoke('todo:remove', date, id),
 	quickAdd: (text: string): Promise<Todo> => bridge.invoke('quick:add', text),
 	quickHide: (): Promise<void> => bridge.invoke('quick:hide'),
@@ -147,6 +151,7 @@ export const api = {
 	saveProvider: (input: ProviderInput): Promise<Provider[]> => bridge.invoke('providers:save', input),
 	deleteProvider: (id: string): Promise<Provider[]> => bridge.invoke('providers:delete', id),
 	pickDir: (): Promise<string | null> => bridge.invoke('dialog:pickDir'),
+	changeDataDir: (): Promise<{ changed: boolean; copied?: number; from?: string }> => bridge.invoke('data:changeDir'),
 	openDataDir: (): Promise<void> => bridge.invoke('shell:openDataDir'),
 	on: <T,>(channel: 'data:changed' | 'report:event' | 'chat:event' | 'app:navigate' | 'settings:changed', listener: (payload: T) => void) => bridge.on(channel, listener),
 };

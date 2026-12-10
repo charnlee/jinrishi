@@ -193,6 +193,7 @@ function TemplateEditor({ title, value, onSave }: { title: string; value: string
 
 export function SettingsView({ settings, models, shortcutOk, onChange, onModelsChanged }: { settings: Settings; models: ModelInfo[]; shortcutOk: boolean; onChange: (patch: Partial<Settings> | { perms: Partial<Settings['perms']> }) => void; onModelsChanged: () => Promise<ModelInfo[]> }) {
 	const [providers, setProviders] = useState<Provider[]>([]);
+	const [dirNote, setDirNote] = useState<{ ok: boolean; text: string } | null>(null);
 	const [builtin, setBuiltin] = useState<BuiltinProvider[]>([]);
 	const [editing, setEditing] = useState<string | null>(null); // 服务 id，'+' 表示新增
 	const [shortcut, setShortcut] = useState(settings.quickAddShortcut);
@@ -383,8 +384,12 @@ export function SettingsView({ settings, models, shortcutOk, onChange, onModelsC
 						<button
 							className="btn"
 							onClick={async () => {
-								const dir = await api.pickDir();
-								if (dir) onChange({ dataDir: dir });
+								try {
+									const r = await api.changeDataDir();
+									if (r.changed) setDirNote({ ok: true, text: r.copied ? `已切换，并复制了 ${r.copied} 个文件。原目录的数据仍保留在 ${r.from}` : '已切换到新目录。' });
+								} catch (e) {
+									setDirNote({ ok: false, text: `没有切换：${errorText(e)}` });
+								}
 							}}
 						>
 							更改
@@ -393,6 +398,7 @@ export function SettingsView({ settings, models, shortcutOk, onChange, onModelsC
 							打开
 						</button>
 					</div>
+					{dirNote && <div className={`notice selectable${dirNote.ok ? '' : ' err'}`} style={{ flexBasis: '100%' }}>{dirNote.text}</div>}
 				</div>
 				<div className="item">
 					<div className="label">

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Agent } from '../electron/agent.js';
 import { startFakeModel } from './fake-model.mjs';
-import { SettingsStore, Store, today, addDays } from '../electron/store.js';
+import { SettingsStore, Store, today, addDays, copyData, countData } from '../electron/store.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'toduo-smoke-'));
 const settings = new SettingsStore(path.join(root, 'settings.json'), path.join(root, 'data'));
@@ -113,6 +113,34 @@ try {
 	await agent.chatSend('你好', { date: today(), tab: 'todo' });
 	assert.equal(requests.at(-1).tools.some((t) => t.function.name === 'todo_delete'), false);
 	step('禁用的工具不会提供给模型');
+
+	// 分组：新建、改名（待办跟着改）、删除（待办变未分组）、新的一天沿用之前的分组
+	const g = addDays(today(), 30);
+	const groups = (d = g) => store.getDay(d).groups;
+	store.addTodo(g, { text: '分组里的事', tag: '甲' });
+	store.addGroup(g, '空分组');
+	assert.ok(groups().includes('甲') && groups().includes('空分组'));
+	assert.throws(() => store.addGroup(g, '甲'));
+	store.renameGroup(g, '甲', '乙');
+	assert.ok(groups().includes('乙') && !groups().includes('甲'));
+	assert.equal(store.getDay(g).todos[0].tag, '乙');
+	assert.deepEqual(groups(addDays(g, 1)), groups());
+	store.removeGroup(g, '乙');
+	assert.ok(!groups().includes('乙') && groups().includes('空分组'));
+	assert.equal(store.getDay(g).todos[0].tag, '');
+	fs.rmSync(store.dayFile(g));
+	step('分组：新建、改名、删除、沿用到新的一天');
+
+	// 更换数据目录：复制后两边文件数一致，原目录不动；目标已有数据时拒绝覆盖
+	const from = settings.get().dataDir;
+	const to = path.join(root, 'moved');
+	const n = countData(from);
+	assert.ok(n > 0);
+	assert.equal(copyData(from, to), n);
+	assert.equal(countData(from), n);
+	assert.deepEqual(fs.readFileSync(path.join(to, 'days', `${today()}.json`)), fs.readFileSync(path.join(from, 'days', `${today()}.json`)));
+	assert.throws(() => copyData(from, to));
+	step(`更换数据目录：复制 ${n} 个文件，原目录保留，不覆盖已有数据`);
 
 	// 出错路径
 	await agent.saveProvider({ id: 'broken', name: '坏服务', baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', apiKey: 'x', models: [{ id: 'm' }] });

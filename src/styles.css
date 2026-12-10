@@ -1573,3 +1573,186 @@ body:has(.chat-wrap.resizing) * {
 .cal-day.on i {
 	background: var(--on-primary);
 }
+
+/* ---- 待办分组 ---- */
+.composer-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.composer-row .composer {
+	flex: 1;
+	min-width: 0;
+}
+.composer-row .btn {
+	height: 46px;
+	border-radius: 12px;
+	color: var(--muted);
+}
+.composer-row .btn:hover {
+	color: var(--fg);
+}
+.tgroups {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.tgroup {
+	margin: 0 -10px;
+	padding: 4px 10px 6px;
+	border-radius: 14px;
+	border: 1px solid transparent;
+	transition:
+		background var(--fast),
+		border-color var(--fast);
+}
+.tgroups.dragging .tgroup {
+	border-color: var(--line);
+	border-style: dashed;
+}
+.tgroup.over {
+	background: var(--ring);
+	border-color: var(--accent) !important;
+}
+.tgroup-head {
+	height: 36px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.tgroup-head.creating {
+	animation: rise 200ms var(--ease);
+}
+.tgroup-head .inline-edit {
+	margin: 0;
+	max-width: 280px;
+	height: 28px;
+	font-weight: 600;
+}
+.tgroup-toggle {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	margin-left: -4px;
+	border-radius: 6px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--muted);
+	transition: background var(--fast);
+}
+button.tgroup-toggle:hover {
+	background: var(--hover);
+	color: var(--fg);
+}
+.tgroup-toggle svg {
+	transition: transform 220ms var(--ease);
+}
+.tgroup-toggle[aria-expanded='true'] svg {
+	transform: rotate(90deg);
+}
+.tgroup-name {
+	font-weight: 620;
+	cursor: default;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.tgroup-name.none {
+	color: var(--muted);
+}
+.tgroup-count {
+	margin-left: 4px;
+	font-size: 0.86em;
+	color: var(--faint);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.tgroup-actions {
+	display: flex;
+	gap: 2px;
+	opacity: 0;
+	transition: opacity var(--fast);
+}
+.tgroup-head:hover .tgroup-actions,
+.tgroup-actions:focus-within {
+	opacity: 1;
+}
+/* 折叠：用网格行高从 1fr 过渡到 0fr，高度不固定也能平滑收起 */
+.tgroup-body {
+	display: grid;
+	grid-template-rows: 1fr;
+	transition: grid-template-rows 240ms var(--ease);
+}
+.tgroup-body.collapsed {
+	grid-template-rows: 0fr;
+}
+.tgroup-body > div {
+	min-height: 0;
+	overflow: hidden;
+	padding: 0 6px;
+	margin: 0 -6px;
+	transition: opacity 200ms;
+}
+.tgroup-body.collapsed > div {
+	opacity: 0;
+}
+.tgroup-add {
+	height: 40px;
+	margin: 2px 0 2px 2px;
+	padding: 0 12px;
+	display: flex;
+	align-items: center;
+	border: 1px solid var(--accent);
+	border-radius: 10px;
+	box-shadow: 0 0 0 3px var(--ring);
+	background: var(--card);
+	animation: rise 180ms var(--ease);
+}
+.tgroup-add input {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	outline: 0;
+	background: transparent;
+}
+.tgroup-empty {
+	width: 100%;
+	height: 38px;
+	padding: 0 12px;
+	text-align: left;
+	border-radius: 10px;
+	font-size: 0.93em;
+	color: var(--faint);
+	transition:
+		background var(--fast),
+		color var(--fast);
+}
+.tgroup-empty:hover {
+	background: var(--hover);
+	color: var(--muted);
+}
+.todo {
+	position: relative;
+}
+.grip {
+	position: absolute;
+	left: -16px;
+	top: 0;
+	width: 16px;
+	height: 42px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	cursor: grab;
+	opacity: 0;
+	transition: opacity var(--fast);
+}
+.todo:hover .grip {
+	opacity: 1;
+}
+.grip i {
+	width: 6px;
+	height: 14px;
+	background: radial-gradient(circle, var(--faint) 1.1px, transparent 1.5px) 0 0 / 3px 5px;
+}

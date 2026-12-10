@@ -6,6 +6,9 @@ const INVOKE = new Set([
 	'day:get',
 	'week:get',
 	'month:get',
+	'group:add',
+	'group:rename',
+	'group:remove',
 	'todo:add',
 	'todo:update',
 	'todo:remove',
@@ -29,6 +32,7 @@ const INVOKE = new Set([
 	'providers:save',
 	'providers:delete',
 	'dialog:pickDir',
+	'data:changeDir',
 	'shell:openDataDir',
 ]);
 const EVENTS = new Set(['data:changed', 'report:event', 'chat:event', 'app:navigate', 'settings:changed']);

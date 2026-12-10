@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, shell
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from './agent.js';
-import { isDate, SettingsStore, Store, today } from './store.js';
+import { copyData, countData, isDate, SettingsStore, Store, today } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -109,6 +109,21 @@ function registerIpc() {
 	handle('day:get', (date) => store.getDay(assertDate(date)));
 	handle('week:get', (date) => store.weekSummary(assertDate(date)));
 	handle('month:get', (date) => store.monthSummary(assertDate(date)));
+	handle('group:add', (date, name) => {
+		const result = store.addGroup(assertDate(date), name);
+		changed(date);
+		return result;
+	});
+	handle('group:rename', (date, from, to) => {
+		const result = store.renameGroup(assertDate(date), String(from), to);
+		changed(date);
+		return result;
+	});
+	handle('group:remove', (date, name) => {
+		store.removeGroup(assertDate(date), String(name));
+		changed(date);
+		return true;
+	});
 	handle('todo:add', (date, input) => {
 		const todo = store.addTodo(assertDate(date), input);
 		changed(date);
@@ -154,13 +169,40 @@ function registerIpc() {
 	handle('chat:confirm', (callId, answer) => agent.answerConfirm(callId, answer));
 	handle('chat:undo', (turnId) => agent.chatUndo(turnId));
 
-	handle('settings:update', (patch) => {
+	const updateSettings = (patch) => {
 		const prev = settings.get();
 		const next = settings.update(patch);
 		applySettings(next, prev);
 		broadcast('settings:changed', next);
 		if (prev.dataDir !== next.dataDir) changed();
 		return { settings: next, shortcutOk: !next.quickAddShortcut || globalShortcut.isRegistered(next.quickAddShortcut) };
+	};
+	handle('settings:update', updateSettings);
+
+	// 更换数据目录：选文件夹 → 视情况询问是否把现有数据带过去 → 切换。
+	handle('data:changeDir', async () => {
+		const picked = await dialog.showOpenDialog(mainWindow, { title: '选择数据目录', properties: ['openDirectory', 'createDirectory'] });
+		if (picked.canceled) return { changed: false };
+		const from = settings.get().dataDir;
+		const to = picked.filePaths[0];
+		if (path.resolve(to) === path.resolve(from)) return { changed: false };
+		const under = (dir) => (path.resolve(to) + path.sep).startsWith(path.resolve(dir) + path.sep);
+		if (under(path.join(from, 'days')) || under(path.join(from, 'reports'))) throw new Error('不能选当前数据目录里的 days 或 reports 文件夹');
+		const have = countData(from);
+		const there = countData(to);
+		const ask = (options) => dialog.showMessageBox(mainWindow, { type: 'question', cancelId: options.buttons.length - 1, defaultId: 0, ...options }).then((r) => r.response);
+
+		let copied = 0;
+		if (there > 0) {
+			const detail = have > 0 ? `切换后会显示那里的 ${there} 个文件。当前目录里的 ${have} 个文件不会合并过去，仍留在原位置。` : `切换后会显示那里的 ${there} 个文件。`;
+			if ((await ask({ message: '这个文件夹里已经有今日事的数据', detail, buttons: ['使用那里的数据', '取消'] })) !== 0) return { changed: false };
+		} else if (have > 0) {
+			const choice = await ask({ message: '要把现有的待办和报告带到新目录吗？', detail: `当前目录里有 ${have} 个文件。选择「复制过去」后，原目录的数据会保留，不会被删除。\n\n新目录：${to}`, buttons: ['复制过去', '不复制，从空白开始', '取消'] });
+			if (choice === 2) return { changed: false };
+			if (choice === 0) copied = copyData(from, to);
+		}
+		updateSettings({ dataDir: to });
+		return { changed: true, copied, from };
 	});
 	handle('models:list', () => agent.listModels());
 	handle('models:test', (ref) => agent.testModel(ref));
