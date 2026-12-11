@@ -1,6 +1,7 @@
 // 本地数据：每天一个 JSON（待办）、每篇报告一个 Markdown、一份设置。不依赖 Electron，方便单独测试。
 import fs from 'node:fs';
 import path from 'node:path';
+import { dueText, parseDue } from './due.js';
 
 export const DEFAULT_DAILY_TEMPLATE = `# {日期} 工作日报
 
@@ -61,6 +62,12 @@ export const addDays = (s, n) => {
 	const d = parseDate(s);
 	d.setDate(d.getDate() + n);
 	return fmtDate(d);
+};
+/** 截止日只认 YYYY-MM-DD；空字符串表示没有 */
+const checkDue = (due) => {
+	if (due === undefined || due === null || due === '') return '';
+	if (!isDate(due)) throw new Error(`截止日期格式不对：${due}，应为 YYYY-MM-DD`);
+	return due;
 };
 export const diffDays = (a, b) => Math.round((parseDate(a) - parseDate(b)) / 86400000);
 export const weekStartOf = (s, weekStart = 1) => addDays(s, -((parseDate(s).getDay() - weekStart + 7) % 7));
@@ -234,8 +241,11 @@ export class Store {
 	carryInto(day, prev, prevDate) {
 		const open = prev.todos.filter((t) => !t.done && !t.carriedTo);
 		if (!open.length) return;
-		for (const t of open) {
-			day.todos.push({ id: day.nextId++, text: t.text, tag: t.tag || '', done: false, note: '', createdAt: new Date().toISOString(), doneAt: '', originDate: t.originDate || prevDate });
+		// 今天截止和已经逾期的排在前面，其余保持原来的先后
+		const urgent = (t) => Boolean(t.due && t.due <= day.date);
+		const ordered = [...open.filter(urgent), ...open.filter((t) => !urgent(t))];
+		for (const t of ordered) {
+			day.todos.push({ id: day.nextId++, text: t.text, tag: t.tag || '', done: false, note: '', createdAt: new Date().toISOString(), doneAt: '', originDate: t.originDate || prevDate, ...(t.due ? { due: t.due } : {}) });
 			t.carriedTo = day.date;
 		}
 		this.saveDay(prev);
@@ -306,11 +316,17 @@ export class Store {
 			return true;
 		});
 	}
-	addTodo(date, { text, tag = '' }) {
-		const clean = String(text || '').trim();
+	/**
+	 * due 省略时从内容里识别（「周五前提交报销单」）；传 '' 表示没有截止日。
+	 * 相对说法按「今天」和待办所在那天里较晚的一天来算。
+	 */
+	addTodo(date, { text, tag = '', due }) {
+		let clean = String(text || '').trim();
 		if (!clean) throw new Error('待办内容不能为空');
+		if (due === undefined) ({ text: clean, due } = parseDue(clean, date > today() ? date : today()));
+		due = checkDue(due);
 		return this.mutate(date, (day) => {
-			const todo = { id: day.nextId++, text: clean, tag: String(tag || '').trim(), done: false, note: '', createdAt: new Date().toISOString(), doneAt: '' };
+			const todo = { id: day.nextId++, text: clean, tag: String(tag || '').trim(), done: false, note: '', createdAt: new Date().toISOString(), doneAt: '', ...(due ? { due } : {}) };
 			day.todos.unshift(todo);
 			return todo;
 		});
@@ -319,7 +335,17 @@ export class Store {
 		return this.mutate(date, (day) => {
 			const todo = day.todos.find((t) => t.id === id);
 			if (!todo) throw new Error(`${date} 没有编号为 ${id} 的待办`);
+			// 改内容时如果写了「周五前」之类，顺带设上截止日（没写就不动原来的截止日）
+			if (typeof patch.text === 'string' && patch.due === undefined) {
+				const found = parseDue(patch.text, date > today() ? date : today());
+				if (found.due) patch = { ...patch, text: found.text, due: found.due };
+			}
 			for (const key of ['text', 'tag', 'note']) if (typeof patch[key] === 'string') todo[key] = patch[key].trim();
+			if (patch.due !== undefined) {
+				const due = checkDue(patch.due);
+				if (due) todo.due = due;
+				else delete todo.due;
+			}
 			if (typeof patch.done === 'boolean' && patch.done !== todo.done) {
 				todo.done = patch.done;
 				todo.doneAt = patch.done ? new Date().toISOString() : '';
@@ -378,24 +404,46 @@ export class Store {
 
 	weekSummary(date) {
 		const start = weekStartOf(date, this.getSettings().weekStart);
+		const dues = this.dueCounts();
 		const days = [];
 		for (let i = 0; i < 7; i++) {
 			const d = addDays(start, i);
 			const day = this.rawDay(d);
-			days.push({ date: d, weekday: weekdayOf(d), total: day ? day.todos.length : 0, done: day ? day.todos.filter((t) => t.done).length : 0 });
+			days.push({ date: d, weekday: weekdayOf(d), total: day ? day.todos.length : 0, done: day ? day.todos.filter((t) => t.done).length : 0, due: dues.get(d) || 0 });
 		}
 		return { start, end: addDays(start, 6), week: weekNumber(addDays(start, 3)), days };
+	}
+
+	/**
+	 * 还没完成、带截止日的待办（每件事只取它最新的那一份：顺延走了的旧份不算）。
+	 * 只看最近 120 天的记录，未完成的事项基本都在这个范围里。
+	 */
+	openDeadlines() {
+		const since = addDays(today(), -120);
+		const out = [];
+		for (const date of this.listDayDates().filter((d) => d >= since)) {
+			const day = this.rawDay(date);
+			for (const t of day?.todos || []) if (t.due && !t.done && !t.carriedTo) out.push({ date, id: t.id, text: t.text, tag: t.tag || '', due: t.due });
+		}
+		return out.sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+	}
+	/** 每个截止日有几件事要交 */
+	dueCounts() {
+		const map = new Map();
+		for (const t of this.openDeadlines()) map.set(t.due, (map.get(t.due) || 0) + 1);
+		return map;
 	}
 
 	/** 月历：从当月 1 号所在周的周首开始，固定 6 周 42 天。 */
 	monthSummary(date) {
 		const first = `${date.slice(0, 7)}-01`;
 		const start = weekStartOf(first, this.getSettings().weekStart);
+		const dues = this.dueCounts();
 		const days = [];
 		for (let i = 0; i < 42; i++) {
 			const d = addDays(start, i);
 			const day = this.rawDay(d);
-			days.push({ date: d, total: day ? day.todos.length : 0, done: day ? day.todos.filter((t) => t.done).length : 0 });
+			days.push({ date: d, total: day ? day.todos.length : 0, done: day ? day.todos.filter((t) => t.done).length : 0, due: dues.get(d) || 0 });
 		}
 		return { month: date.slice(0, 7), days };
 	}
@@ -434,7 +482,7 @@ export class Store {
 		if (!day.todos.length) return `${date}（${weekdayOf(date)}）：没有记录待办。`;
 		const lines = day.todos.map((t) => {
 			const state = t.done ? '已完成' : t.carriedTo ? `未完成，已顺延到 ${t.carriedTo}` : '未完成';
-			const extra = [t.tag && `项目：${t.tag}`, t.carried && `已顺延 ${t.carried} 天`, t.note && `备注：${t.note}`].filter(Boolean).join('；');
+			const extra = [t.tag && `项目：${t.tag}`, t.due && (t.done ? `截止 ${t.due}` : dueText(t.due, date < today() ? date : today())), t.carried && `已顺延 ${t.carried} 天`, t.note && `备注：${t.note}`].filter(Boolean).join('；');
 			return `- [${state}] ${t.text}${extra ? `（${extra}）` : ''}`;
 		});
 		return `${date}（${weekdayOf(date)}）：\n${lines.join('\n')}`;

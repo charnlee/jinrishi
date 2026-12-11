@@ -10,6 +10,8 @@ export interface Todo {
 	originDate?: string;
 	carriedTo?: string;
 	carried: number;
+	/** 截止日期 YYYY-MM-DD，没有就不出现 */
+	due?: string;
 }
 export interface Day {
 	date: string;
@@ -21,6 +23,8 @@ export interface WeekDay {
 	weekday: string;
 	total: number;
 	done: number;
+	/** 这天截止的未完成待办数 */
+	due: number;
 }
 export interface Week {
 	start: string;
@@ -30,7 +34,7 @@ export interface Week {
 }
 export interface Month {
 	month: string;
-	days: { date: string; total: number; done: number }[];
+	days: { date: string; total: number; done: number; due: number }[];
 }
 export type ReportType = 'daily' | 'weekly';
 export interface Report {
@@ -102,6 +106,10 @@ export interface ModelInfo {
 	reasoning: boolean;
 	images: boolean;
 	configured: boolean;
+	/** 服务的显示名 */
+	providerName: string;
+	/** 来自订阅账号登录 */
+	account: boolean;
 }
 export interface ProviderModel {
 	id: string;
@@ -141,6 +149,7 @@ export interface PlanItem {
 	text: string;
 	date: string;
 	tag: string;
+	due?: string;
 }
 /** 一轮对话结束时汇总的改动 */
 export interface TurnChanges {
@@ -182,8 +191,9 @@ export const api = {
 	getDay: (date: string): Promise<Day> => bridge.invoke('day:get', date),
 	getWeek: (date: string): Promise<Week> => bridge.invoke('week:get', date),
 	getMonth: (date: string): Promise<Month> => bridge.invoke('month:get', date),
-	addTodo: (date: string, input: { text: string; tag?: string }): Promise<Todo> => bridge.invoke('todo:add', date, input),
-	updateTodo: (date: string, id: number, patch: Partial<Pick<Todo, 'text' | 'tag' | 'note' | 'done'>>): Promise<Todo> => bridge.invoke('todo:update', date, id, patch),
+	/** due 省略时主进程会从内容里识别「周五前」之类的说法 */
+	addTodo: (date: string, input: { text: string; tag?: string; due?: string }): Promise<Todo> => bridge.invoke('todo:add', date, input),
+	updateTodo: (date: string, id: number, patch: Partial<Pick<Todo, 'text' | 'tag' | 'note' | 'done' | 'due'>>): Promise<Todo> => bridge.invoke('todo:update', date, id, patch),
 	addGroup: (date: string, name: string): Promise<string> => bridge.invoke('group:add', date, name),
 	renameGroup: (date: string, from: string, to: string): Promise<string> => bridge.invoke('group:rename', date, from, to),
 	removeGroup: (date: string, name: string): Promise<{ undo: number }> => bridge.invoke('group:remove', date, name),

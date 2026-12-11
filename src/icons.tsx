@@ -123,3 +123,18 @@ export const IconAdd = ({ size = 18 }: { size?: number }) => (
 		<path d="M12 5v14M5 12h14" />
 	</Svg>
 );
+export const IconCopy = () => (
+	<Svg size={14} sw={1.7}>
+		<path d="M9 9h10v11H9zM15 9V4H5v11h4" />
+	</Svg>
+);
+export const IconRetry = () => (
+	<Svg size={14} sw={1.7}>
+		<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" />
+	</Svg>
+);
+export const IconUndo = () => (
+	<Svg size={14} sw={1.7}>
+		<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+	</Svg>
+);

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { toast } from 'sonner';
-import { api, errorText, type Attachment, type PromptTemplate, type Tab } from './api';
+import { api, errorText, type Attachment, type ModelInfo, type PromptTemplate, type Tab } from './api';
 import type { ChatDispatch, Message, ShownAttachment, Step } from './chat';
 import { BotMessage, type Navigate } from './ChatParts';
+import { ModelPicker } from './ModelPicker';
 import { IconAdd, IconArrowUp, IconChevron, IconClose, IconCross, IconImage, IconPaperclip, IconPlus, IconStop } from './icons';
 
 type Draft = Attachment & { preview?: string };
@@ -52,8 +53,10 @@ const clampWidth = (w: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WI
 
 const SUGGESTIONS = ['今天还剩什么没做？', '总结今天，生成日报', '生成本周周报', '切换到深色主题'];
 
-export function ChatPanel(props: { open: boolean; messages: Message[]; busy: boolean; dispatch: ChatDispatch; view: { date: string; tab: Tab }; showTrace: boolean; hasModel: boolean; modelName: string; modelImages: boolean; prompts: PromptTemplate[]; onClose: () => void; onOpenSettings: () => void; onNavigate: Navigate }) {
-	const { open, messages, busy, dispatch, view, showTrace, hasModel, modelName, modelImages, prompts, onClose, onOpenSettings, onNavigate } = props;
+export function ChatPanel(props: { open: boolean; messages: Message[]; busy: boolean; dispatch: ChatDispatch; view: { date: string; tab: Tab }; showTrace: boolean; models: ModelInfo[]; currentModel?: ModelInfo; onPickModel: (ref: string) => void; prompts: PromptTemplate[]; onClose: () => void; onOpenSettings: () => void; onNavigate: Navigate }) {
+	const { open, messages, busy, dispatch, view, showTrace, models, currentModel, onPickModel, prompts, onClose, onOpenSettings, onNavigate } = props;
+	const modelImages = Boolean(currentModel?.images);
+	const hasModel = models.length > 0;
 	const [draft, setDraft] = useState('');
 	const [files, setFiles] = useState<Draft[]>([]);
 	const [menu, setMenu] = useState(false); // 「+」菜单（鼠标移上去或点击打开）
@@ -383,7 +386,7 @@ export function ChatPanel(props: { open: boolean; messages: Message[]; busy: boo
 									</div>
 								)}
 							</div>
-							<span className="small muted grow model-name">{hasModel ? modelName : '未配置模型'}</span>
+							<ModelPicker models={models} current={currentModel} disabled={busy} onPick={onPickModel} onManage={onOpenSettings} />
 							{busy && (draft.trim() || files.length) ? (
 								<button className="send" aria-label="插话" title="插话：助手做完手头这一步就会看到（回车）" onClick={() => send(draft)}>
 									<IconArrowUp />

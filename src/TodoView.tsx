@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { api, clock, errorText, longDate, type Day, type Todo } from './api';
 import { IconCheck, IconChevron, IconPlus, IconTodo, IconTrash } from './icons';
 import { EASE, SPRING, collapse } from './motion';
+import { dueLabel, localToday } from './due';
 
 /** 「写文档 #订单导出」→ 内容 + 项目 */
 export function parseInput(input: string, knownTag = '') {
@@ -69,6 +70,57 @@ function InlineEdit({ value, placeholder, onDone }: { value: string; placeholder
 	);
 }
 
+/** 截止日期：显示成「今天截止」之类的小标签，点一下改日期或清除。没有截止日时悬停出现「截止」按钮。 */
+function DueTag({ todo, editing, onEdit, onDone }: { todo: Todo; editing: boolean; onEdit: () => void; onDone: (due: string | null) => void }) {
+	const [value, setValue] = useState(todo.due || '');
+	const finished = useRef(false);
+	useEffect(() => {
+		if (editing) {
+			setValue(todo.due || localToday());
+			finished.current = false;
+		}
+	}, [editing, todo.due]);
+	const finish = (next: string | null) => {
+		if (finished.current) return;
+		finished.current = true;
+		onDone(next);
+	};
+	if (editing)
+		return (
+			<span className="due-edit" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && finish(value)}>
+				<input
+					type="date"
+					autoFocus
+					aria-label="截止日期"
+					value={value}
+					onChange={(e) => setValue(e.target.value)}
+					onKeyDown={(e) => {
+						if (isEnter(e)) finish(value);
+						else if (e.key === 'Escape') finish(null);
+					}}
+				/>
+				{todo.due && (
+					<button className="due-clear" onMouseDown={(e) => e.preventDefault()} onClick={() => finish('')}>
+						清除
+					</button>
+				)}
+			</span>
+		);
+	if (todo.done) return null;
+	if (!todo.due)
+		return (
+			<button className="note-add due-add" title="设一个截止日期" onClick={onEdit}>
+				截止
+			</button>
+		);
+	const label = dueLabel(todo.due);
+	return (
+		<button className={`tag due ${label.level}`} title={label.title} onClick={onEdit}>
+			{label.text}
+		</button>
+	);
+}
+
 /** 列表动画的共享参数。
  *  layoutKey 只跟着「已保存的数据」变（勾选、增删、换组、排序落库），不跟拖动中的临时顺序变：
  *  拖动时的让位由 dnd-kit 完成，放下时页面已经在最终位置，Motion 不会再补一次移动。
@@ -76,7 +128,7 @@ function InlineEdit({ value, placeholder, onDone }: { value: string; placeholder
 type Anim = { layoutKey: string; quiet: boolean };
 
 function TodoRow({ todo, date, grouped, anim, onError }: { todo: Todo; date: string; grouped: boolean; anim: Anim; onError: (message: string) => void }) {
-	const [editing, setEditing] = useState<'text' | 'note' | null>(null);
+	const [editing, setEditing] = useState<'text' | 'note' | 'due' | null>(null);
 	// 勾选先在原地播完动画，再写入数据；随后这一行会平滑移到「已完成」。
 	const [optimistic, setOptimistic] = useState<boolean | null>(null);
 	useEffect(() => setOptimistic(null), [todo.done]);
@@ -144,7 +196,17 @@ function TodoRow({ todo, date, grouped, anim, onError }: { todo: Todo; date: str
 						</button>
 					)}
 					{todo.carriedTo && <span className="tag carried">已顺延</span>}
-					{!todo.done && todo.carried > 0 && <span className="tag carried">顺延 {todo.carried} 天</span>}
+					{/* 有截止日时只看离截止还有几天，不再提顺延了几天 */}
+					{!todo.done && todo.carried > 0 && !todo.due && <span className="tag carried">顺延 {todo.carried} 天</span>}
+					<DueTag
+						todo={todo}
+						editing={editing === 'due'}
+						onEdit={() => setEditing('due')}
+						onDone={(next) => {
+							setEditing(null);
+							if (next !== null && next !== (todo.due || '')) run(api.updateTodo(date, todo.id, { due: next }));
+						}}
+					/>
 					{todo.tag && !grouped && <span className="tag">{todo.tag}</span>}
 					{todo.done && <span className="todo-time">{clock(todo.doneAt)}</span>}
 				</div>
@@ -170,7 +232,10 @@ function DragCard({ todo, grouped }: { todo: Todo; grouped: boolean }) {
 				<span className="todo-text">{todo.text}</span>
 				{todo.note && <span className="todo-note">{todo.note}</span>}
 			</div>
-			<div className="todo-meta">{todo.tag && !grouped && <span className="tag">{todo.tag}</span>}</div>
+			<div className="todo-meta">
+				{todo.due && <span className={`tag due ${dueLabel(todo.due).level}`}>{dueLabel(todo.due).text}</span>}
+				{todo.tag && !grouped && <span className="tag">{todo.tag}</span>}
+			</div>
 		</div>
 	);
 }
@@ -490,7 +555,7 @@ export function TodoView({ day, isToday }: { day: Day; isToday: boolean }) {
 				<div className="composer-row">
 					<div className="composer">
 						<IconPlus />
-						<input id="new-todo" aria-label="添加待办" value={draft} placeholder="记下一件事，回车添加；结尾写 #分组 可归类" onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => isEnter(e) && add()} />
+						<input id="new-todo" aria-label="添加待办" value={draft} placeholder="记下一件事，回车添加；#分组 可归类，写「周五前」可设截止" onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => isEnter(e) && add()} />
 						{draft.trim() && <span className="kbd">↵</span>}
 					</div>
 					<button className="btn lg" onClick={() => setCreating(true)}>

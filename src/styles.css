@@ -1476,7 +1476,15 @@ body:has(.chat-wrap.resizing) * {
 }
 .chat .md ul,
 .chat .md ol {
-	padding-left: 20px;
+	/* 圆点和正文左边对齐，文字缩进一格，左边缘不再参差 */
+	padding-left: 1.15em;
+}
+.chat .md ol {
+	padding-left: 1.5em;
+}
+/* 换行时尽量不让最后一行只剩一两个字（比如单独一个「案」「项」） */
+.chat .md :is(p, li, blockquote) {
+	text-wrap: pretty;
 }
 .chat .md > :first-child {
 	margin-top: 0;
@@ -2491,4 +2499,495 @@ button.changes-row:hover {
 .changes-kind.deleted {
 	background: var(--err-bg);
 	color: var(--err);
+}
+
+/* ---- 截止日期 ---- */
+.tag.due {
+	cursor: pointer;
+	font-variant-numeric: tabular-nums;
+	transition: filter var(--fast);
+}
+.tag.due:hover {
+	filter: brightness(0.96);
+}
+.tag.due.later {
+	color: var(--muted);
+}
+.tag.due.soon {
+	color: var(--warn);
+	background: var(--warn-bg);
+}
+.tag.due.today {
+	color: var(--warn);
+	background: var(--warn-bg);
+	font-weight: 600;
+}
+.tag.due.over {
+	color: var(--err);
+	background: var(--err-bg);
+	font-weight: 600;
+}
+/* 逾期的待办，文字也标红 */
+.todo:has(.tag.due.over) .todo-text {
+	color: var(--err);
+}
+.drag-card .tag.due {
+	cursor: grabbing;
+}
+.due-edit {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.due-edit input {
+	height: 24px;
+	padding: 0 6px;
+	border: 1px solid var(--line-strong);
+	border-radius: 6px;
+	background: var(--bg);
+	color: var(--fg);
+	font: inherit;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.due-edit input:focus {
+	outline: none;
+	border-color: var(--accent);
+}
+.due-clear {
+	height: 22px;
+	padding: 0 6px;
+	border-radius: 6px;
+	color: var(--muted);
+	font-size: 12px;
+}
+.due-clear:hover {
+	background: var(--hover);
+	color: var(--fg);
+}
+/* 日历：这天有事截止，右上角一个小圆点；已经过了还没做完的标红 */
+.cal-day.has-due::after {
+	content: '';
+	position: absolute;
+	top: 3px;
+	right: 3px;
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--warn);
+}
+.cal-day.has-due.due-over::after {
+	background: var(--err);
+}
+.cal-day.on.has-due::after {
+	background: var(--on-primary);
+}
+.due-count {
+	font-style: normal;
+	color: var(--warn);
+}
+.due-count:not(:last-child) {
+	margin-right: 6px;
+}
+.due-count.over {
+	color: var(--err);
+}
+.plan-due {
+	color: var(--warn);
+}
+
+/* ==== 对话排版（第二版）：正文更干净，过程和操作退到次要位置 ==== */
+.chat-log {
+	gap: 18px;
+}
+.msg-user {
+	padding: 7px 12px;
+	border-radius: 14px 14px 4px 14px;
+	line-height: 1.6;
+}
+.msg-bot {
+	gap: 6px;
+}
+.chat .md {
+	line-height: 1.72;
+	letter-spacing: 0.01em;
+}
+.chat .md strong {
+	font-weight: 620;
+}
+.chat .md h1,
+.chat .md h2 {
+	margin: 18px 0 6px;
+	font-size: 1.06em;
+	font-weight: 650;
+}
+.chat .md h3,
+.chat .md h4 {
+	margin: 14px 0 4px;
+	font-size: 1em;
+	font-weight: 620;
+}
+.chat .md p,
+.chat .md ul,
+.chat .md ol,
+.chat .md blockquote,
+.chat .md .code,
+.chat .md .table-wrap {
+	margin-bottom: 10px;
+}
+.chat .md li {
+	margin: 3px 0;
+}
+/* 编号用正文同色的数字，等宽对齐；圆点淡一些 */
+.chat .md ol > li::marker {
+	color: var(--muted);
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+}
+.chat .md ul > li::marker {
+	color: var(--faint);
+	font-size: 0.9em;
+}
+.chat .md li > ul,
+.chat .md li > ol {
+	margin: 2px 0 4px;
+}
+.chat .md li > ul > li::marker {
+	content: '–  ';
+}
+/* 任务清单：勾选框和正文左边对齐 */
+.chat .md li.task {
+	margin-left: -1.15em;
+}
+.chat .md .task-box {
+	width: 13px;
+	height: 13px;
+	border-radius: 3.5px;
+	border-color: var(--line-strong);
+}
+.chat .md .task-box.on {
+	border-color: var(--muted);
+	background: var(--muted);
+}
+.chat .md li.task:has(.task-box.on) {
+	color: var(--muted);
+}
+.chat .md blockquote {
+	padding: 0 0 0 11px;
+	border-left-width: 2px;
+}
+.chat .md code {
+	padding: 1px 4px;
+	font-size: 0.85em;
+}
+/* 代码块：去掉边框，只留浅底色 */
+.chat .md .code {
+	border: 0;
+	border-radius: 8px;
+	background: var(--hover);
+}
+.chat .md .code-head {
+	height: 26px;
+	padding: 0 4px 0 10px;
+	border-bottom: 0;
+	font-size: 0.75em;
+	color: var(--faint);
+}
+.chat .md pre {
+	padding: 0 10px 9px;
+}
+/* 表格：不要外框和表头底色，只留横线 */
+.chat .md .table-wrap {
+	border: 0;
+	border-radius: 0;
+}
+.chat .md table {
+	font-size: 0.92em;
+}
+.chat .md th,
+.chat .md td {
+	padding: 6px 12px 6px 0;
+}
+.chat .md th {
+	background: none;
+	color: var(--muted);
+	font-weight: 560;
+	border-bottom: 1px solid var(--line-strong);
+}
+.chat .md td {
+	border-top: 0;
+	border-bottom: 1px solid var(--line);
+}
+.chat .md tr:last-child td {
+	border-bottom: 0;
+}
+
+/* 过程（思考 + 操作）：不要卡片框，一行灰字，点开再看时间线 */
+.trace {
+	border: 0;
+	border-radius: 0;
+	overflow: visible;
+}
+.trace-head {
+	width: auto;
+	align-self: flex-start;
+	padding: 2px 6px 2px 0;
+	border-radius: 6px;
+	font-size: 0.86em;
+	color: var(--faint);
+}
+.trace-head:hover {
+	background: none;
+	color: var(--muted);
+}
+.trace.open .trace-head {
+	border-bottom: 0;
+}
+.trace .timeline {
+	margin: 4px 0 2px 5px;
+	padding: 2px 0 2px 12px;
+	border-left: 1px solid var(--line);
+}
+
+/* 底部：图标按钮 + 用时，平时很淡，悬停在这条回复上再显出来；最后一条一直显示 */
+.msg-meta {
+	justify-content: flex-start;
+	gap: 6px;
+	min-height: 24px;
+	font-size: 0.8em;
+	color: var(--faint);
+}
+.msg-actions {
+	gap: 2px;
+	margin-left: -5px;
+	opacity: 0;
+	transition: opacity var(--fast);
+}
+.msg-bot:hover .msg-actions,
+.msg-bot:last-child .msg-actions,
+.msg-actions:focus-within {
+	opacity: 1;
+}
+.msg-act {
+	height: 24px;
+	min-width: 24px;
+	padding: 0 5px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	border-radius: 6px;
+	color: var(--faint);
+	transition:
+		background var(--fast),
+		color var(--fast);
+}
+.msg-act:hover {
+	background: var(--hover);
+	color: var(--fg);
+}
+.msg-act.with-text {
+	font-size: 1em;
+}
+.msg-stat {
+	font-variant-numeric: tabular-nums;
+}
+.msg-stat {
+	margin-right: 4px;
+}
+.msg-stat + .msg-actions {
+	margin-left: 0;
+}
+/* 计划卡片、改动汇总：边框淡一点 */
+.plan-card,
+.changes {
+	border-color: var(--line);
+	border-radius: 10px;
+}
+.changes-title {
+	font-weight: 560;
+}
+/* 单独出现的「思考了 N 秒」和「N 步操作」一个样子：灰色小字，箭头紧跟文字 */
+.solo-think > .tl-row.thinking {
+	padding: 0;
+	color: var(--faint);
+}
+.solo-think > .tl-row.thinking .tl-head {
+	width: auto;
+	font-size: 0.86em;
+	color: var(--faint);
+}
+.solo-think > .tl-row.thinking .tl-head:hover {
+	color: var(--muted);
+}
+.solo-think > .tl-row.thinking .tl-head .grow {
+	flex: none;
+}
+.solo-think > .tl-row.thinking .tl-dot {
+	color: var(--faint);
+}
+.solo-think > .tl-row.thinking .thinking-text {
+	margin-top: 4px;
+	border-left-width: 1px;
+	padding-left: 12px;
+}
+.timeline.solo-think {
+	padding: 0;
+}
+/* 回复里偶尔出现的待办编号，淡色小标签 */
+.md .todo-ref {
+	display: inline;
+	white-space: nowrap;
+	padding: 0 4px;
+	margin: 0 1px;
+	border-radius: 4px;
+	background: var(--hover);
+	color: var(--muted);
+	font-size: 0.82em;
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---- 对话里切换模型 ---- */
+.model-picker {
+	position: relative;
+	min-width: 0;
+	display: flex;
+}
+.model-btn {
+	max-width: 100%;
+	height: 26px;
+	padding: 0 6px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	border-radius: 7px;
+	color: var(--muted);
+	font-size: 0.86em;
+	transition:
+		background var(--fast),
+		color var(--fast);
+}
+.model-btn:hover:not(:disabled),
+.model-btn[aria-expanded='true'] {
+	background: var(--hover);
+	color: var(--fg);
+}
+.model-btn:disabled {
+	cursor: default;
+}
+.model-btn .model-name {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.model-caret {
+	flex: none;
+	display: flex;
+	color: var(--faint);
+	transform: rotate(-90deg);
+	transition: transform 160ms var(--ease);
+}
+.model-caret.open {
+	transform: rotate(90deg);
+}
+.model-pop {
+	position: absolute;
+	left: 0;
+	bottom: calc(100% + 6px);
+	z-index: 20;
+	width: min(320px, calc(var(--chat-eff) - 40px));
+	max-height: 380px;
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--line-strong);
+	border-radius: 10px;
+	background: var(--card);
+	box-shadow: var(--shadow);
+	animation: rise 140ms var(--ease);
+	overflow: hidden;
+}
+.model-search {
+	margin: 6px 6px 0;
+	height: 30px;
+	padding: 0 9px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: var(--bg);
+	color: var(--fg);
+	font: inherit;
+	font-size: 0.9em;
+}
+.model-search:focus {
+	outline: none;
+	border-color: var(--accent);
+}
+.model-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 4px;
+}
+.model-group + .model-group {
+	margin-top: 4px;
+	padding-top: 4px;
+	border-top: 1px solid var(--line);
+}
+.model-group-name {
+	padding: 5px 8px 3px;
+	font-size: 0.78em;
+	color: var(--faint);
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.model-group-name em {
+	font-style: normal;
+	padding: 0 5px;
+	border-radius: 4px;
+	background: var(--hover);
+	color: var(--muted);
+}
+.model-list button {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 8px;
+	border-radius: 7px;
+	text-align: left;
+	font-size: 0.92em;
+	color: var(--fg);
+}
+.model-list button:hover {
+	background: var(--hover);
+}
+.model-list button.on {
+	font-weight: 560;
+}
+.model-cap {
+	font-size: 0.78em;
+	color: var(--faint);
+}
+.model-check {
+	width: 14px;
+	display: flex;
+	justify-content: center;
+	color: var(--accent);
+}
+.model-empty {
+	padding: 14px 8px;
+	text-align: center;
+	color: var(--faint);
+	font-size: 0.9em;
+}
+.model-manage {
+	padding: 9px 12px;
+	border-top: 1px solid var(--line);
+	text-align: left;
+	color: var(--muted);
+	font-size: 0.86em;
+}
+.model-manage:hover {
+	background: var(--hover);
+	color: var(--fg);
 }

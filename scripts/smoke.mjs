@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Agent } from '../electron/agent.js';
 import { startFakeModel } from './fake-model.mjs';
+import { parseDue } from '../electron/due.js';
 import { SettingsStore, Store, today, addDays, copyData, countData, migrateUserDir, isDate } from '../electron/store.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jinrishi-smoke-'));
@@ -49,6 +50,57 @@ try {
 	}
 	step('今天的文件提前建好时也会顺延，且只顺延一次');
 
+	// 截止日期：识别说法、增改清除、顺延时带上并把要紧的排前面、日历计数、报告素材
+	{
+		const fri = '2026-12-11'; // 周五
+		const cases = [
+			['周五前提交报销单', '提交报销单', '2026-12-11'],
+			['提交报销单 截止下周三', '提交报销单', '2026-12-16'],
+			['报销单（截止 12月20日）', '报销单', '2026-12-20'],
+			['报销单下周一前交', '报销单交', '2026-12-14'],
+			['月底前把发票贴好', '把发票贴好', '2026-12-31'],
+			['1/5前续费域名', '续费域名', '2027-01-05'],
+			['下午三点前把预算表发给财务', '下午三点前把预算表发给财务', ''],
+			['上线前检查配置', '上线前检查配置', ''],
+			['周五前', '周五前', ''],
+			['截止 2027-02-30 测试', '截止 2027-02-30 测试', ''],
+		];
+		for (const [input, text, due] of cases) assert.deepEqual(parseDue(input, fri), { text, due }, input);
+
+		const dir = fs.mkdtempSync(path.join(root, 'due-'));
+		const s3 = new SettingsStore(path.join(dir, 'settings.json'), path.join(dir, 'data'));
+		const st = new Store(() => s3.get());
+		const prev = addDays(today(), -1);
+		st.addTodo(prev, { text: '普通的事' });
+		st.addTodo(prev, { text: '交周报', due: prev }); // 昨天截止，没做完 → 逾期
+		st.addTodo(prev, { text: '写方案', due: addDays(today(), 3) });
+		const t = st.addTodo(today(), { text: '明天前回复邮件' });
+		assert.equal(t.text, '回复邮件');
+		assert.equal(t.due, addDays(today(), 1));
+		assert.equal(st.addTodo(today(), { text: '明天前不识别', due: '' }).due, undefined); // 显式传空就不识别
+		assert.throws(() => st.addTodo(today(), { text: 'x', due: '2026-02-30' }), /截止日期格式不对/);
+		assert.equal(st.updateTodo(today(), t.id, { due: '' }).due, undefined);
+		assert.equal(st.updateTodo(today(), t.id, { text: '后天前回复邮件' }).due, addDays(today(), 2));
+		assert.equal(st.getDay(today()).todos.find((x) => x.id === t.id).text, '回复邮件');
+		assert.equal(st.updateTodo(today(), t.id, { text: '回复所有邮件' }).due, addDays(today(), 2)); // 没写截止就保留原来的
+
+		const carried = st.getDay(today()).todos.filter((x) => x.originDate === prev);
+		assert.deepEqual(carried.map((x) => x.text), ['交周报', '写方案', '普通的事']); // 逾期的排最前，其余保持原来的先后
+		assert.equal(carried[0].due, prev);
+		assert.equal(carried[2].due, undefined);
+		// 顺延走的旧份不重复计数：每个截止日只算最新那一份
+		const week = st.weekSummary(today());
+		const month = st.monthSummary(today());
+		const countOn = (d) => (month.days.find((x) => x.date === d) || {}).due;
+		assert.equal(countOn(prev), 1);
+		assert.equal(countOn(addDays(today(), 2)), 1);
+		assert.equal(week.days.reduce((n, d) => n + d.due, 0) >= 1, true);
+		assert.match(st.dayDigest(today()), /交周报（截止 .*已逾期 1 天/);
+		st.updateTodo(today(), carried[0].id, { done: true });
+		assert.equal(st.monthSummary(today()).days.find((x) => x.date === prev).due, 0); // 做完就不算了
+	}
+	step('截止日期：识别「周五前」等说法、增改清除、顺延带上且逾期的排前面、日历计数、报告素材');
+
 	// 模型配置
 	assert.ok((await agent.builtinProviders()).some((p) => p.id === 'deepseek'));
 	await agent.saveProvider({ id: 'fake', name: '假服务', baseUrl, api: 'openai-completions', apiKey: 'sk-test', models: [{ id: 'fake-model' }] });
@@ -76,7 +128,7 @@ try {
 	events.length = 0;
 	let r = await agent.chatSend('加一条：周五前提交报销单', { date: today(), tab: 'todo' });
 	assert.equal(r.error, null);
-	assert.ok(store.getDay(today()).todos.some((t) => t.text === '周五前提交报销单' && t.tag === '团队'));
+	assert.ok(store.getDay(today()).todos.some((t) => t.text === '提交报销单' && t.tag === '团队'));
 	const kinds = events.filter((e) => e.channel === 'chat:event').map((e) => e.type);
 	assert.deepEqual(kinds.filter((k) => k !== 'text'), ['start', 'tool_start', 'tool_end', 'done']);
 	assert.ok(kinds.includes('text'));
@@ -86,7 +138,7 @@ try {
 	step(`对话调用工具添加待办（模型可见 ${toolNames.length} 个工具）`);
 
 	agent.chatUndo(r.turnId);
-	assert.equal(store.getDay(today()).todos.some((t) => t.text === '周五前提交报销单'), false);
+	assert.equal(store.getDay(today()).todos.some((t) => t.text === '提交报销单'), false);
 	step('撤销本轮更改');
 
 	// 撤销较早的一轮时，如果那一天之后又被改过，拒绝撤销，不能把后来的改动一起抹掉
@@ -95,7 +147,7 @@ try {
 	assert.throws(() => agent.chatUndo(r.turnId), /不能撤销/);
 	assert.ok(store.getDay(today()).todos.some((t) => t.id === later.id));
 	store.removeTodo(today(), later.id);
-	store.removeTodo(today(), store.getDay(today()).todos.find((t) => t.text === '周五前提交报销单').id);
+	store.removeTodo(today(), store.getDay(today()).todos.find((t) => t.text === '提交报销单').id);
 	step('之后又有改动时拒绝撤销，不会抹掉后来的改动');
 
 	// 不存在的日期一律拒绝
@@ -122,6 +174,19 @@ try {
 	assert.equal(events.find((e) => e.type === 'tool_end').denied, true);
 	assert.match(events.find((e) => e.type === 'confirm').question, /昨天没做完的事/);
 	step('删除前询问，拒绝后不执行');
+
+	// 助手：todo_add 带截止日，环境信息里能看到近期截止的事
+	events.length = 0;
+	await agent.chatSend(`TOOL {"name":"todo_add","args":{"text":"交季度材料","due":"${addDays(today(), 2)}"}}`, { date: today(), tab: 'todo' });
+	{
+		const added = store.getDay(today()).todos.find((t) => t.text === '交季度材料');
+		assert.equal(added?.due, addDays(today(), 2));
+		assert.match(events.find((e) => e.type === 'tool_end').result, /截止 .*还剩 2 天/);
+		await agent.chatSend('你好', { date: today(), tab: 'todo' });
+		assert.match(JSON.stringify(requests.at(-1)), /近 7 天内截止或已逾期的未完成待办.*交季度材料/);
+		store.removeTodo(today(), added.id);
+	}
+	step('助手：添加待办时可以带截止日，并且知道近期要截止的事');
 
 	events.length = 0;
 	answerNext(true);
@@ -279,7 +344,7 @@ try {
 		await agent.chatSend('加一条：周五前提交报销单', { date: today(), tab: 'todo' });
 		const done = events.find((e) => e.type === 'done');
 		assert.ok(done.ms >= 0 && typeof done.ms === 'number');
-		assert.deepEqual(done.changes.todos.map((t) => [t.kind, t.text, t.date]), [['added', '周五前提交报销单', today()]]);
+		assert.deepEqual(done.changes.todos.map((t) => [t.kind, t.text, t.date]), [['added', '提交报销单', today()]]);
 		assert.equal(store.getDay(today()).todos.length, before + 1);
 		events.length = 0;
 		await agent.chatSend('切到深色主题', { date: today(), tab: 'todo' });
@@ -360,7 +425,7 @@ try {
 		assert.equal(steer.turnId, first.turnId);
 		assert.ok(events.some((e) => e.type === 'steer' && e.text === '顺便把报销也加上'));
 		assert.ok(requests.some((q) => JSON.stringify(q.messages).includes('顺便把报销也加上')), '插话没有送到模型');
-		assert.ok(store.getDay(today()).todos.some((t) => t.text === '周五前提交报销单'));
+		assert.ok(store.getDay(today()).todos.some((t) => t.text === '提交报销单'));
 		assert.match(agent.transcript.at(-2).text, /（插话）顺便把报销也加上/);
 		// 以「/」开头的插话也能送达，不会被当成 pi 的命令
 		const slow2 = agent.chatSend('SLOW 再想一下', { date: today(), tab: 'todo' });

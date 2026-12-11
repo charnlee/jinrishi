@@ -5,7 +5,8 @@ import { useState, type ReactNode } from 'react';
 // 直接生成 React 节点，不经过 innerHTML，模型输出里的 HTML 只会被当作文字显示。
 // 流式输出时文本可能不完整（例如代码块还没闭合），解析要能容忍。
 
-const INLINE = /(`+)(.+?)\1|\*\*(.+?)\*\*|~~(.+?)~~|\*([^*\s](?:[^*]*[^*\s])?)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'，。；、）)\]]+)/g;
+// 最后一项是待办编号「#5」：模型偶尔会写出来，显示成淡色小标签，免得看着像没渲染的 Markdown 符号
+const INLINE = /(`+)(.+?)\1|\*\*(.+?)\*\*|__(.+?)__(?!\w)|~~(.+?)~~|\*([^*\s](?:[^*]*[^*\s])?)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'，。；、）)\]]+)|(?<![\w#&])#(\d{1,4})(?![\w.])/g;
 
 function inline(text: string): ReactNode[] {
 	const out: ReactNode[] = [];
@@ -15,14 +16,20 @@ function inline(text: string): ReactNode[] {
 		if (m.index > last) out.push(text.slice(last, m.index));
 		const k = key++;
 		if (m[2] !== undefined) out.push(<code key={k}>{m[2]}</code>);
-		else if (m[3] !== undefined) out.push(<strong key={k}>{inline(m[3])}</strong>);
-		else if (m[4] !== undefined) out.push(<del key={k}>{inline(m[4])}</del>);
-		else if (m[5] !== undefined) out.push(<em key={k}>{inline(m[5])}</em>);
+		else if (m[3] !== undefined || m[4] !== undefined) out.push(<strong key={k}>{inline(m[3] ?? m[4])}</strong>);
+		else if (m[5] !== undefined) out.push(<del key={k}>{inline(m[5])}</del>);
+		else if (m[6] !== undefined) out.push(<em key={k}>{inline(m[6])}</em>);
+		else if (m[10] !== undefined)
+			out.push(
+				<span key={k} className="todo-ref" title={`待办编号 ${m[10]}`}>
+					#{m[10]}
+				</span>,
+			);
 		else {
-			const href = m[7] ?? m[8];
+			const href = m[8] ?? m[9];
 			out.push(
 				<a key={k} href={href} target="_blank" rel="noreferrer">
-					{m[6] !== undefined ? inline(m[6]) : href}
+					{m[7] !== undefined ? inline(m[7]) : href}
 				</a>,
 			);
 		}
@@ -119,10 +126,11 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
 			i++;
 			continue;
 		}
-		const heading = line.match(/^(#{1,4})\s+(.*?)\s*#*$/);
-		if (heading) {
+		// 标题：允许前面有 1～3 个空格；5、6 级按 4 级显示；「##标题」这种 # 后没空格的也认（单个 # 不认，免得把「#团队」当成标题）
+		const heading = line.match(/^ {0,3}(#{1,6})\s+(.*?)\s*#*$/) || line.match(/^ {0,3}(#{2,6})([^\s#\d].*?)\s*#*$/);
+		if (heading && heading[2].trim()) {
 			flushPara();
-			const Tag = (['h1', 'h2', 'h3', 'h4'] as const)[heading[1].length - 1];
+			const Tag = (['h1', 'h2', 'h3', 'h4'] as const)[Math.min(heading[1].length, 4) - 1];
 			blocks.push(<Tag key={blocks.length}>{inline(heading[2])}</Tag>);
 			i++;
 			continue;
@@ -180,6 +188,8 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
 			while (i < src.length) {
 				const cur = src[i];
 				const m = cur.match(LIST);
+				// 同一层级里从「- 」换成「1. 」（或反过来）就是另一个列表，不能并进来把编号变成圆点
+				if (m && items.length && m[1].replace(/\t/g, '  ').length <= items[0].indent && (m[3] !== undefined) !== items[0].ordered) break;
 				if (m) {
 					const task = m[4].match(/^\[([ xX])\]\s+(.*)$/);
 					items.push({ indent: m[1].replace(/\t/g, '  ').length, ordered: m[3] !== undefined, start: Number(m[3] ?? 1), checked: task ? task[1] !== ' ' : null, text: [task ? task[2] : m[4]] });

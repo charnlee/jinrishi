@@ -30,14 +30,14 @@ write(path.join(userDir, 'data/days', `${today}.json`), {
 	date: today,
 	nextId: 6,
 	todos: [
-		{ id: 1, text: '更新订单导出的接口文档', tag: '订单导出', done: false, note: '', createdAt: iso(9, 0), doneAt: '', originDate: yesterday },
-		{ id: 2, text: '修复导出页的 2 个样式问题', tag: '订单导出', done: false, note: '', createdAt: iso(9, 5), doneAt: '' },
-		{ id: 3, text: '准备周五的迭代复盘材料', tag: '团队', done: false, note: '', createdAt: iso(9, 6), doneAt: '' },
+		{ id: 1, text: '更新订单导出的接口文档', tag: '订单导出', done: false, note: '', createdAt: iso(9, 0), doneAt: '', originDate: yesterday, ...(demo ? {} : { due: yesterday }) },
+		{ id: 2, text: '修复导出页的 2 个样式问题', tag: '订单导出', done: false, note: '', createdAt: iso(9, 5), doneAt: '', ...(demo ? {} : { due: today }) },
+		{ id: 3, text: '准备周五的迭代复盘材料', tag: '团队', done: false, note: '', createdAt: iso(9, 6), doneAt: '', ...(demo ? {} : { due: fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3)) }) },
 		{ id: 4, text: '订单导出功能提测', tag: '订单导出', done: true, note: '已提测，遗留 2 个样式问题', createdAt: iso(9, 7), doneAt: iso(11, 20) },
 		{ id: 5, text: '参加 Q1 需求评审', tag: '规划', done: true, note: '', createdAt: iso(9, 8), doneAt: iso(15, 5) },
 	],
 });
-write(path.join(userDir, 'agent/models.json'), { providers: { [demo ? 'demo' : 'fake']: { name: demo ? '演示' : '假服务', baseUrl: fake.baseUrl, api: 'openai-completions', apiKey: 'sk-test', models: [{ id: 'fake-model', name: demo ? 'demo-model' : 'fake-model', input: ['text', 'image'], contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } });
+write(path.join(userDir, 'agent/models.json'), { providers: { [demo ? 'demo' : 'fake']: { name: demo ? '演示' : '假服务', baseUrl: fake.baseUrl, api: 'openai-completions', apiKey: 'sk-test', models: [{ id: 'fake-model', name: demo ? 'demo-model' : 'fake-model', input: ['text', 'image'], contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }, ...(demo ? [] : [{ id: 'fake-model-2', name: 'fake-model-2', reasoning: true, input: ['text'], contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }])] } } });
 write(path.join(userDir, 'settings.json'), { quickAddShortcut: '' });
 
 await import('../electron/main.js');
@@ -59,8 +59,13 @@ app.whenReady().then(async () => {
 	};
 	const click = (selector, textIncludes) =>
 		js(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => ${textIncludes ? `e.textContent.includes(${JSON.stringify(textIncludes)})` : 'true'}); if (!el) return 'NOT FOUND: ${selector} ${textIncludes || ''}'; el.click(); return 'ok'; })()`).then((r) => r !== 'ok' && errors.push(r));
-	const type = (selector, text) =>
-		js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+	// 等元素出现（最多 3 秒）：动画、异步渲染时固定的 sleep 不够稳
+	const waitFor = async (selector) => {
+		for (let i = 0; i < 30 && !(await js(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)); i++) await sleep(100);
+	};
+	const type = async (selector, text) =>
+		(await waitFor(selector),
+		js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`));
 	const waitIdle = async () => {
 		for (let i = 0; i < 100; i++) {
 			await sleep(150);
@@ -139,6 +144,23 @@ app.whenReady().then(async () => {
 		await sleep(600);
 		console.log('groups', await js(`[...document.querySelectorAll('.tgroup')].map((g) => g.getAttribute('aria-label') + ':' + g.querySelectorAll('.todo').length + (g.querySelector('.tgroup-body.collapsed') ? '(折叠)' : '')).join(' | ')`));
 		await shot('1b-groups');
+
+		// 截止日期：输入「后天前…」自动识别；点标签可以改日期
+		await type('#new-todo', '后天前交方案');
+		await enter('#new-todo');
+		await sleep(500);
+		const dueTags = await js(`[...document.querySelectorAll('.todo')].map((r) => r.querySelector('.todo-text')?.textContent + '=' + (r.querySelector('.tag.due')?.textContent || '')).join(' | ')`);
+		console.log('due', dueTags);
+		for (const want of ['交方案=周', '更新订单导出的接口文档=已逾期 1 天', '修复导出页的 2 个样式问题=今天截止']) if (!dueTags.includes(want)) errors.push(`截止标签缺少 ${want}：${dueTags}`);
+		if (!(await js(`Boolean(document.querySelector('.cal-day.has-due.due-over'))`))) errors.push('日历上没有标出逾期的截止日');
+		await shot('1c-due');
+		await js(`[...document.querySelectorAll('.todo')].find((r) => r.textContent.includes('交方案')).querySelector('.tag.due').click()`);
+		await sleep(300);
+		if (!(await js(`Boolean(document.querySelector('.due-edit input[type=date]'))`))) errors.push('点截止标签没有出现日期选择');
+		await shot('1d-due-edit');
+		await js(`document.querySelector('.due-clear').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); document.querySelector('.due-clear').click()`);
+		await sleep(400);
+		if (await js(`[...document.querySelectorAll('.todo')].find((r) => r.textContent.includes('交方案')).querySelector('.tag.due') !== null`)) errors.push('清除截止日后标签还在');
 			await js(`document.querySelector('[aria-label="打开或关闭助手"]').click()`);
 		await type('.chat-box textarea', '加一条：周五前提交报销单');
 		await js(`document.querySelector('.send').click()`);
@@ -248,6 +270,39 @@ app.whenReady().then(async () => {
 		await sleep(200);
 		if (!(await js(`document.querySelector('.thinking-text')?.textContent || ''`)).includes('轻重缓急')) errors.push('展开后看不到思考内容');
 		await shot('17-chat-thinking');
+
+		// 输入框下面切换模型
+		await click('.model-btn');
+		await sleep(250);
+		const opts = await js(`[...document.querySelectorAll('.model-list [role=option]')].map((b) => b.textContent).join(' | ')`);
+		if (!/fake-model-2/.test(opts)) errors.push(`切换菜单里没有第二个模型：${opts}`);
+		await shot('16b-chat-model-picker');
+		await click('.model-list [role=option]', 'fake-model-2');
+		await sleep(500);
+		const picked = JSON.parse(fs.readFileSync(path.join(userDir, 'settings.json'), 'utf8')).chatModel;
+		if (picked !== 'fake/fake-model-2') errors.push(`切换后设置里的对话模型：${picked}`);
+		if (!(await js(`document.querySelector('.model-btn').textContent`)).includes('fake-model-2')) errors.push('切换后输入框下面的模型名没变');
+		await click('.model-btn');
+		await sleep(200);
+		await click('.model-list [role=option]', '思考');
+		await sleep(200);
+		await click('.model-btn');
+		await sleep(200);
+		await click('.model-list [role=option]');
+		await sleep(400);
+
+		// 长列表排版
+		await type('.chat-box textarea', 'LIST 整理一下');
+		await js(`document.querySelector('.send').click()`);
+		await waitIdle();
+		await shot('17b-chat-list');
+		{
+			// 标题都要渲染出来，正文里不能残留 Markdown 的 # 号（待办编号显示成小标签）
+			const md = await js(`(() => { const m = [...document.querySelectorAll('.msg-bot .md')].at(-1); const c = m.cloneNode(true); c.querySelectorAll('.todo-ref').forEach((e) => e.remove()); return { heads: [...m.querySelectorAll('h1,h2,h3,h4')].map((h) => h.textContent), text: c.textContent, refs: m.querySelectorAll('.todo-ref').length }; })()`);
+			if (md.heads.join('|') !== '整理结果|建议') errors.push(`标题没渲染出来：${md.heads.join('|')}`);
+			if (md.text.includes('#')) errors.push(`回复里还有 # 号：${md.text.slice(0, 80)}`);
+			if (md.refs < 4) errors.push(`待办编号没显示成小标签：${md.refs}`);
+		}
 
 		// 计划卡片：取消一项、加入待办、看改动
 		await type('.chat-box textarea', '帮我把上线拆一下');

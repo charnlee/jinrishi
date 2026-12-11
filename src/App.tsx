@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { addDays, api, shortDate, type Day, type ModelInfo, type NavigateEvent, type ReportEvent, type ReportType, type Settings, type Tab, type Week } from './api';
+import { addDays, api, errorText, shortDate, type Day, type ModelInfo, type NavigateEvent, type ReportEvent, type ReportType, type Settings, type Tab, type Week } from './api';
 import { useChat } from './chat';
 import { ChatPanel } from './ChatPanel';
 import { IconChat, IconLeft, IconMoon, IconRight, IconSettings, IconSun } from './icons';
@@ -8,7 +8,7 @@ import { Calendar } from './Calendar';
 import { ReportView } from './ReportView';
 import { SettingsView } from './SettingsView';
 import { TodoView } from './TodoView';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
 
 const TABS: { id: Tab; label: string }[] = [
 	{ id: 'todo', label: '待办' },
@@ -168,7 +168,14 @@ export function App() {
 									{d.weekday} {shortDate(d.date)}
 									{d.date === today && <i className="today-dot" title="今天" />}
 								</span>
-								<span className="count">{d.total > 0 ? `${d.done}/${d.total}` : ''}</span>
+								<span className="count">
+									{d.due > 0 && (
+										<em className={`due-count${d.date < today ? ' over' : ''}`} title={`${d.due} 件事这天截止`}>
+											截止 {d.due}
+										</em>
+									)}
+									{d.total > 0 && <span>{`${d.done}/${d.total}`}</span>}
+								</span>
 							</button>
 						))}
 						{(today < week.start || today > week.end) && (
@@ -252,9 +259,9 @@ export function App() {
 				dispatch={chat.dispatch}
 				view={{ date, tab }}
 				showTrace={settings.showTrace}
-				hasModel={hasModel}
-				modelName={chatModel ? `${chatModel.provider} / ${chatModel.name}` : ''}
-				modelImages={Boolean(chatModel?.images)}
+				models={models}
+				currentModel={chatModel}
+				onPickModel={(ref) => updateSettings({ chatModel: ref }).catch((e) => toast.error(errorText(e)))}
 				prompts={settings.prompts || []}
 				onClose={() => setChatOpen(false)}
 				onOpenSettings={openSettings}

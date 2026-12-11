@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { addDays, api, errorText, shortDate, type ReportType, type Tab, type TurnChanges } from './api';
 import type { ChatDispatch, Item, Message, Plan, Step, Thinking } from './chat';
 import { Markdown } from './Markdown';
-import { IconAlert, IconCheck, IconChevron, IconCross, IconSpark } from './icons';
+import { IconAlert, IconCheck, IconChevron, IconCopy, IconCross, IconRetry, IconSpark, IconUndo } from './icons';
 
 type Bot = Extract<Message, { role: 'bot' }>;
 export type Navigate = (view: Tab | 'settings', date?: string) => void;
@@ -255,7 +255,7 @@ function TraceGroup({ items, live, showTrace, turnId, dispatch }: { items: (Step
 	const parts = [thinkMs >= 1000 && `思考 ${secs(thinkMs)}`, steps.length > 0 && `${steps.length} 步操作`, steps.some((s) => s.status === 'deny') && '有操作被拒绝'].filter(Boolean);
 	const summary = live ? (steps.length ? `正在处理 · 第 ${steps.length} 步` : '正在思考') : `${parts.join(' · ') || '思考'}${first && steps.length && took(lastEnd - first) ? ` · ${took(lastEnd - first)}` : ''}`;
 	// 只有一段思考、没有步骤时，不再套一层摘要
-	if (!steps.length && items.length === 1) return <div className="timeline">{<ThinkingRow item={items[0] as Thinking} live={live} />}</div>;
+	if (!steps.length && items.length === 1) return <div className="timeline solo-think">{<ThinkingRow item={items[0] as Thinking} live={live} />}</div>;
 	return (
 		<div className={`trace${open ? ' open' : ''}`}>
 			<button className="trace-head" aria-expanded={open} onClick={() => setManual(!open)}>
@@ -285,7 +285,7 @@ function PlanCard({ plan, turnId, live, dispatch, onNavigate }: { plan: Plan; tu
 	const apply = async () => {
 		setBusy(true);
 		try {
-			const added = await api.applyPlan(chosen.map(({ text, date, tag }) => ({ text: text.trim(), date, tag })));
+			const added = await api.applyPlan(chosen.map(({ text, date, tag, due }) => ({ text: text.trim(), date, tag, due })));
 			patch({ applied: added, undone: false });
 			toast(`已加入 ${added.length} 条待办`);
 		} catch (e) {
@@ -327,6 +327,7 @@ function PlanCard({ plan, turnId, live, dispatch, onNavigate }: { plan: Plan; tu
 						<input type="checkbox" aria-label={`选择「${item.text}」`} checked={item.on} disabled={applied} onChange={(e) => setItem(k, { on: e.target.checked })} />
 						<input className="plan-text" aria-label="事项内容" value={item.text} disabled={applied} onChange={(e) => setItem(k, { text: e.target.value })} />
 						{item.tag && <span className="plan-tag">#{item.tag}</span>}
+						{item.due && <span className="plan-tag plan-due" title={`截止 ${item.due}`}>截止 {Number(item.due.slice(5, 7))}/{Number(item.due.slice(8, 10))}</span>}
 						<input className="plan-date" type="date" aria-label="安排日期" value={item.date} disabled={applied} onChange={(e) => e.target.value && setItem(k, { date: e.target.value })} />
 					</div>
 				))}
@@ -478,27 +479,31 @@ export function BotMessage(props: { message: Bot; showTrace: boolean; dispatch: 
 				</div>
 			)}
 			{!message.busy && !message.continued && message.changes && !message.undone && <ChangesCard changes={message.changes} onNavigate={onNavigate} />}
-			{!message.busy && !message.continued && Boolean(replyText || steps.length > 0 || message.ms) && (
+			{!message.busy && !message.continued && Boolean(replyText || message.canUndo || message.ms) && (
 				<div className="msg-meta">
-					<span>{[took(message.ms), steps.length ? `${steps.length} 次操作` : '', message.undone ? '已撤销' : ''].filter(Boolean).join(' · ')}</span>
+					{/* 用时在前：图标平时隐藏，不会把它顶到右边；操作次数上面的「N 步操作」已经写了，这里不重复 */}
+					{(took(message.ms) || message.undone) && <span className="msg-stat">{[took(message.ms), message.undone ? '已撤销' : ''].filter(Boolean).join(' · ')}</span>}
 					<span className="msg-actions">
 						{replyText && (
 							<button
-								className="link"
+								className="msg-act"
+								title="复制回答"
+								aria-label="复制回答"
 								onClick={() => {
 									navigator.clipboard.writeText(replyText).then(() => toast('已复制'));
 								}}
 							>
-								复制
+								<IconCopy />
 							</button>
 						)}
 						{onRetry && !message.error && !message.canUndo && !message.changes?.todos.length && (
-							<button className="link" onClick={onRetry}>
-								重新回答
+							<button className="msg-act" title="重新回答" aria-label="重新回答" onClick={onRetry}>
+								<IconRetry />
 							</button>
 						)}
 						{message.canUndo && (
-							<button className="link" onClick={undo}>
+							<button className="msg-act with-text" title="撤销这一轮对数据的改动" onClick={undo}>
+								<IconUndo />
 								撤销更改
 							</button>
 						)}

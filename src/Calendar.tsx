@@ -51,9 +51,10 @@ export function Calendar({ date, today, weekStart, dataDir, onPick }: { date: st
 				))}
 				{data?.days.map((d) => {
 					const cls = `cal-day${d.date.slice(0, 7) !== data.month ? ' out' : ''}${d.date === today ? ' today' : ''}${d.date === date ? ' on' : ''}`;
-					const label = `${Number(d.date.slice(5, 7))} 月 ${Number(d.date.slice(8, 10))} 日${d.total ? `，完成 ${d.done}/${d.total}` : ''}`;
+					const tip = [d.total ? `完成 ${d.done}/${d.total}` : '', d.due ? `${d.due} 件事这天截止` : ''].filter(Boolean).join('，');
+					const label = `${Number(d.date.slice(5, 7))} 月 ${Number(d.date.slice(8, 10))} 日${tip ? `，${tip}` : ''}`;
 					return (
-						<button key={d.date} className={cls} aria-label={label} title={d.total ? `完成 ${d.done}/${d.total}` : undefined} aria-current={d.date === date ? 'date' : undefined} onClick={() => onPick(d.date)}>
+						<button key={d.date} className={`${cls}${d.due ? ' has-due' : ''}${d.due && d.date < today ? ' due-over' : ''}`} aria-label={label} title={tip || undefined} aria-current={d.date === date ? 'date' : undefined} onClick={() => onPick(d.date)}>
 							{Number(d.date.slice(8, 10))}
 							{d.total > 0 && <i className={d.done === d.total ? 'all' : ''} />}
 						</button>

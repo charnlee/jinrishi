@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createAgentSession, createExtensionRuntime, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { isDate, today, weekdayOf, addDays, weekNumber } from './store.js';
+import { dueText } from './due.js';
 import { buildTools } from './tools.js';
 import { buildFileTools, createGuard, fileToolsPrompt } from './fileTools.js';
 import { SecureCredentialStore } from './credentials.js';
@@ -25,10 +26,13 @@ const CHAT_SYSTEM = `你是待办桌面应用「今日事」里的助手，通�
 - 需要改动数据时一定调用工具完成，不要只在文字里声称已经完成。
 - 用户用描述指代某条待办时，先用 todo_list 找到它的编号，再操作；有多条都匹配且无法判断时，先问用户。
 - 日期一律用 YYYY-MM-DD。用户没说日期时，默认是界面当前正在查看的那一天。
+- 待办有两个日期：date 是打算哪天做，due 是截止日（最晚哪天完成，可以没有）。用户说「周五前」「月底交」「下周三截止」时填 due，日子本身不要写进内容；截止日只精确到天，「下午三点前」这类具体时间要保留在内容里；没说哪天做就放在今天（或界面正在看的那天）。没做完的待办每天自动顺延，直到完成。
+- 用户问先做什么、怎么安排时，优先看截止日：已逾期和今天截止的最先，其次是快到期的。
 - 工具返回「用户拒绝」时，不要重试，简单说明没有执行即可。
 - 用户明确让你「加上」「加到某天」，或者给出了具体要加的事项时，直接用 todo_add，条数多也一样。
 - 从会议纪要、聊天记录、附件里摘待办时，只加用户本人负责的事项；写明是别人（比如「小王：…」）负责的，不加进用户的待办，在回复里提一句即可。
 - 只有用户要你规划、拆解、排期（比如「帮我拆一下」「安排一下这周」），由你来决定做哪些事、放在哪天时，才先用 todo_list 看相关日期已有的安排，再用 plan_propose 以计划卡片给出方案，由用户勾选、调整后自己加入；这种情况不要直接 todo_add。
+- 待办编号（#5 这种）只用来调用工具，用户在界面上看不到编号；回复里提到待办时直接写它的内容，不要写编号。
 - 操作完成后用一两句话说明结果，不要复述工具的原始输出。回答用简体中文，不使用表情符号。`;
 
 const MCP_PROMPT = `
@@ -359,12 +363,15 @@ export class Agent {
 	}
 	async listModels() {
 		const rt = await this.runtime();
-		const accounts = (await this.credentials.list()).map((c) => c.providerId);
-		const configured = new Set([...Object.keys(this.readModelsFile().providers), ...Object.keys(this.readKeys()), ...accounts]);
+		const creds = await this.credentials.list();
+		const accounts = new Set(creds.filter((c) => c.type === 'oauth').map((c) => c.providerId));
+		const custom = this.readModelsFile().providers;
+		const configured = new Set([...Object.keys(custom), ...Object.keys(this.readKeys()), ...creds.map((c) => c.providerId)]);
 		const available = await rt.getAvailable();
+		const providerName = (id) => custom[id]?.name || (accounts.has(id) && rt.getProvider(id)?.auth?.oauth?.name) || rt.getProvider(id)?.name || id;
 		return available
 			.filter((m) => !m.type || m.type === 'chat' || m.type === 'text')
-			.map((m) => ({ ref: `${m.provider}/${m.id}`, provider: m.provider, id: m.id, name: m.name || m.id, reasoning: Boolean(m.reasoning), images: (m.input || []).includes('image'), configured: configured.has(m.provider) }))
+			.map((m) => ({ ref: `${m.provider}/${m.id}`, provider: m.provider, providerName: providerName(m.provider), id: m.id, name: m.name || m.id, reasoning: Boolean(m.reasoning), images: (m.input || []).includes('image'), configured: configured.has(m.provider), account: accounts.has(m.provider) }))
 			.sort((a, b) => Number(b.configured) - Number(a.configured) || a.ref.localeCompare(b.ref));
 	}
 	async resolveModel(ref) {
@@ -435,7 +442,9 @@ export class Agent {
 			if (daily) parts.push(`${d} 的日报：\n${daily.content}`);
 		}
 		const template = s.weeklyTemplate.replaceAll('{周数}', String(weekNumber(addDays(key, 3)))).replaceAll('{起止日期}', `${key} 至 ${end}`);
-		return `请写 ${key} 至 ${end} 这一周的工作周报。\n\n【本周每天的待办记录与日报】\n${parts.join('\n\n')}\n\n【模板】\n${template}${instructions ? `\n\n【额外要求】\n${instructions}` : ''}`;
+		const nextWeek = this.store.openDeadlines().filter((t) => t.due > end && t.due <= addDays(end, 7));
+		const upcoming = nextWeek.length ? `\n\n【下周截止的未完成事项】（可写进「下周计划」）\n${nextWeek.map((t) => `- ${t.text}${t.tag ? `（项目：${t.tag}）` : ''}：${t.due}（${weekdayOf(t.due)}）截止`).join('\n')}` : '';
+		return `请写 ${key} 至 ${end} 这一周的工作周报。\n\n【本周每天的待办记录与日报】\n${parts.join('\n\n')}${upcoming}\n\n【模板】\n${template}${instructions ? `\n\n【额外要求】\n${instructions}` : ''}`;
 	}
 	async generateReport({ type, date, instructions = '' }) {
 		if (type !== 'daily' && type !== 'weekly') throw new Error('报告类型只能是 daily 或 weekly');
@@ -701,7 +710,9 @@ export class Agent {
 			const session = await this.ensureChat();
 			turn.session = session; // 插话、停止都发给这一轮用的会话
 			if (images.length && !(session.model?.input || []).includes('image')) throw new Error(`当前模型 ${session.model?.name || session.model?.id || ''} 不支持看图片，请在「设置 › 模型」换一个支持图片的模型，或去掉图片附件`);
-			const context = `[环境信息] 今天是 ${today()}（${weekdayOf(today())}）。界面正在查看 ${this.view.date}（${weekdayOf(this.view.date)}）的「${{ todo: '待办', daily: '日报', weekly: '周报' }[this.view.tab] || '待办'}」标签。`;
+			const soon = this.store.openDeadlines().filter((t) => t.due <= addDays(today(), 7));
+			const dueLine = soon.length ? `\n近 7 天内截止或已逾期的未完成待办：${soon.slice(0, 10).map((t) => `「${t.text}」（${dueText(t.due, today())}，在 ${t.date} 的列表里 #${t.id}）`).join('；')}${soon.length > 10 ? `；等共 ${soon.length} 条` : ''}。` : '';
+			const context = `[环境信息] 今天是 ${today()}（${weekdayOf(today())}）。界面正在查看 ${this.view.date}（${weekdayOf(this.view.date)}）的「${{ todo: '待办', daily: '日报', weekly: '周报' }[this.view.tab] || '待办'}」标签。${dueLine}`;
 			// 会话是新建的（刚启动、换了模型或权限）而之前聊过：把之前的问答带上
 			const history = this.chat.seeded ? '' : this.transcriptDigest();
 			this.chat.seeded = true;

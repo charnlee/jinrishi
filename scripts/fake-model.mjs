@@ -12,7 +12,10 @@ export async function startFakeModel() {
 			requests.push(json);
 			auths.push(req.headers.authorization || '');
 			const last = json.messages[json.messages.length - 1];
-			const lastText = typeof last.content === 'string' ? last.content : (last.content || []).map((c) => c.text || '').join('');
+			let lastText = typeof last.content === 'string' ? last.content : (last.content || []).map((c) => c.text || '').join('');
+			// 只看用户真正说的话：前面的对话摘要和 [环境信息]（里面有近期截止的待办）不参与关键词判断
+			const env = lastText.indexOf('[环境信息]');
+			if (env >= 0 && lastText.indexOf('\n\n', env) >= 0) lastText = lastText.slice(lastText.indexOf('\n\n', env) + 2);
 			const send = (delta, finish) => res.write(`data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 0, model: json.model, choices: [{ index: 0, delta, finish_reason: finish ?? null }] })}\n\n`);
 			const call = (name, args) => {
 				send({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${requests.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
@@ -29,6 +32,13 @@ export async function startFakeModel() {
 				}, 700);
 			}
 			// 测试思考过程：先推送几段 reasoning_content，再给正文
+			// 测试长列表的排版
+			if (lastText.includes('LIST')) {
+				send({ role: 'assistant', content: '###整理结果\n\n 已把 6 条待办都扩充成带步骤和产出物的备注：\n\n- #5 listing skill 取数逻辑调整：梳理链路 → 定口径 → 改造自测 → 真实数据验证\n- #6 渠道商品经营页面：先定页面结构，再接数据，最后补交互\n- #9 浏览器操作工具调研：多维度对比后给推荐方案\n- #7 素材库二期：标为可后延，剩余工作写了收尾项\n\n1. 先做 #5\n2. 再做 #6\n\n##### 建议\n\n另外补两个建议：如果今天精力有限，可以按 #5、#6 优先，#8、#9 调研并行，#7 后延的节奏推进。' });
+				send({}, 'stop');
+				res.write('data: [DONE]\n\n');
+				return res.end();
+			}
 			if (lastText.includes('THINK')) {
 				send({ role: 'assistant', reasoning_content: '先看看今天有哪些待办，' });
 				send({ reasoning_content: '再按轻重缓急排个序。' });

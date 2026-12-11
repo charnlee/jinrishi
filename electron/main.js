@@ -244,7 +244,7 @@ function registerIpc() {
 		for (const item of (Array.isArray(items) ? items : []).slice(0, 30)) {
 			const text = String(item?.text || '').trim();
 			if (!text || !isDate(item.date)) continue;
-			const todo = store.addTodo(item.date, { text, tag: String(item.tag || '').trim() });
+			const todo = store.addTodo(item.date, { text, tag: String(item.tag || '').trim(), due: isDate(item.due) ? item.due : '' });
 			added.push({ date: item.date, id: todo.id });
 			dates.add(item.date);
 		}

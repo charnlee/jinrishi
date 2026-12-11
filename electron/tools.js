@@ -2,12 +2,13 @@
 import { defineTool } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { isDate, today, weekdayOf } from './store.js';
+import { dueText } from './due.js';
 
 const DateParam = Type.Optional(Type.String({ description: '日期，格式 YYYY-MM-DD。省略时为界面当前查看的日期。' }));
 const ReportType = Type.String({ enum: ['daily', 'weekly'], description: 'daily = 日报，weekly = 周报' });
 
 const describeTodo = (t) => {
-	const extra = [t.tag && `项目：${t.tag}`, t.carried ? `已顺延 ${t.carried} 天` : '', t.carriedTo && `已顺延到 ${t.carriedTo}`, t.note && `备注：${t.note}`].filter(Boolean).join('；');
+	const extra = [t.tag && `项目：${t.tag}`, t.due && (t.done ? `截止 ${t.due}` : dueText(t.due, today())), t.carried ? `已顺延 ${t.carried} 天` : '', t.carriedTo && `已顺延到 ${t.carriedTo}`, t.note && `备注：${t.note}`].filter(Boolean).join('；');
 	return `#${t.id} [${t.done ? '已完成' : '未完成'}] ${t.text}${extra ? `（${extra}）` : ''}`;
 };
 
@@ -66,11 +67,12 @@ export function buildTools(agent) {
 			label: '添加待办',
 			description: '在某一天添加一条待办。',
 			parameters: Type.Object({
-				text: Type.String({ description: '待办内容' }),
+				text: Type.String({ description: '待办内容。截止的日子放到 due 里，不写进内容；但「下午三点前」这类具体时间要保留在内容里' }),
 				tag: Type.Optional(Type.String({ description: '所属项目或分类' })),
 				date: DateParam,
+				due: Type.Optional(Type.String({ description: '截止日期 YYYY-MM-DD（最晚哪天要完成）；没有截止日就省略。date 是打算哪天做，两者可以不同' })),
 			}),
-			ask: (p) => `要添加待办「${p.text}」吗？`,
+			ask: (p) => `要添加待办「${p.text}」${p.due ? `（${p.due} 截止）` : ''}吗？`,
 			run(params) {
 				const date = dateOf(params);
 				agent.touchDay(date);
@@ -83,13 +85,14 @@ export function buildTools(agent) {
 			group: 'todoWrite',
 			name: 'todo_update',
 			label: '修改待办',
-			description: '修改一条待办的内容、项目或备注。只传需要改的字段。',
+			description: '修改一条待办的内容、项目、备注或截止日期。只传需要改的字段。',
 			parameters: Type.Object({
 				id: Type.Number({ description: '待办编号' }),
 				date: DateParam,
 				text: Type.Optional(Type.String()),
 				tag: Type.Optional(Type.String()),
 				note: Type.Optional(Type.String({ description: '完成备注或进展说明' })),
+				due: Type.Optional(Type.String({ description: '截止日期 YYYY-MM-DD；传空字符串表示取消截止日' })),
 			}),
 			ask: (p) => `要修改 #${p.id} 这条待办吗？`,
 			run(params) {
@@ -154,6 +157,7 @@ export function buildTools(agent) {
 						text: Type.String({ description: '待办内容，具体、可执行' }),
 						date: Type.String({ description: '安排在哪天，YYYY-MM-DD' }),
 						tag: Type.Optional(Type.String({ description: '所属项目' })),
+						due: Type.Optional(Type.String({ description: '截止日期 YYYY-MM-DD（可选，用于要连续做几天、有交付期限的事项）' })),
 					}),
 					{ description: '按执行顺序排列，最多 30 条' },
 				),
@@ -165,7 +169,9 @@ export function buildTools(agent) {
 				// 日期不对就报回给模型改，不要悄悄放到界面正在看的那天
 				const bad = raw.filter((i) => !isDate(i.date));
 				if (bad.length) throw new Error(`这些事项的日期不对，应为 YYYY-MM-DD：${bad.map((i) => `「${i.text}」→ ${i.date ?? '（没有日期）'}`).join('；')}`);
-				const items = raw.map((i) => ({ text: String(i.text).trim(), date: i.date, tag: String(i.tag || '').trim() }));
+				const badDue = raw.filter((i) => i.due && !isDate(i.due));
+				if (badDue.length) throw new Error(`这些事项的截止日期不对，应为 YYYY-MM-DD：${badDue.map((i) => `「${i.text}」→ ${i.due}`).join('；')}`);
+				const items = raw.map((i) => ({ text: String(i.text).trim(), date: i.date, tag: String(i.tag || '').trim(), ...(i.due ? { due: i.due } : {}) }));
 				agent.emit('chat:event', { turnId: agent.turn?.id, type: 'plan', callId, plan: { title: String(params.title || '计划').trim(), note: String(params.note || '').trim(), items } });
 				return `已把 ${items.length} 条事项以计划卡片展示给用户，用户会勾选、调整后自己加入待办。不要再调用 todo_add 添加这些事项；简短说明安排思路即可，不要逐条复述。`;
 			},

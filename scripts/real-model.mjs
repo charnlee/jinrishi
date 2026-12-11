@@ -58,6 +58,7 @@ const timer = setInterval(() => {
 	agent.answerConfirm(ask.callId, { allow });
 }, 30);
 
+const replies = [];
 async function say(text, { date = t, tab = 'todo', allow = [], attachments = [], during = null } = {}) {
 	answers = [...allow];
 	events.length = 0;
@@ -79,6 +80,7 @@ async function say(text, { date = t, tab = 'todo', allow = [], attachments = [],
 		.trim();
 	console.log(`  « ${reply.replace(/\n+/g, ' ⏎ ').slice(0, 400)}`);
 	console.log(`  （${((Date.now() - started) / 1000).toFixed(1)} 秒${r.error ? `，错误：${r.error}` : ''}）`);
+	replies.push(reply);
 	return { ...r, reply, tools: chat.filter((e) => e.type === 'tool_start').map((e) => e.tool) };
 }
 
@@ -191,6 +193,21 @@ try {
 		agent.deleteMcp('demo');
 	}
 
+	console.log('\n## 截止日期');
+	{
+		r = await say('加一条：下周三前交季度总结');
+		const all = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((n) => store.getDay(addDays(t, n)).todos);
+		const item = all.find((x) => /季度总结/.test(x.text));
+		// 「下周三」= 下一周（周一开始）的周三
+		const wed = addDays(addDays(t, -((new Date(`${t}T00:00`).getDay() + 6) % 7)), 9);
+		check('「下周三前」记成截止日，不写进内容', Boolean(item?.due) && !/下周三/.test(item.text), item ? `${item.text}｜截止 ${item.due}（期望 ${wed}）` : '没加上');
+		check('截止日是下周三', item?.due === wed, item?.due);
+		const urgent = store.addTodo(t, { text: '提交差旅报销单', due: t });
+		r = await say('我今天最该先做哪件？一句话回答');
+		check('今天截止的事会被排在最前面', /报销/.test(r.reply), r.reply.slice(0, 80));
+		store.removeTodo(t, urgent.id);
+	}
+
 	console.log('\n## 规划与过程展示');
 	{
 		const before = JSON.stringify([1, 2, 3, 4, 5].map((n) => todos(addDays(t, n))));
@@ -223,6 +240,8 @@ try {
 	await agent.saveProvider({ id: 'deepseek', apiKey: 'sk-invalid-key-for-test' });
 	r = await say('你好');
 	check('密钥错误时给出错误信息', Boolean(r.error), r.error?.slice(0, 120));
+	const withIds = replies.filter((x) => /(^|[^\w#&])#\d+/.test(x));
+	check('回复里不写待办编号', withIds.length === 0, withIds.map((x) => x.match(/.{0,20}#\d+.{0,20}/)?.[0]).join(' ｜ '));
 } catch (e) {
 	console.error('\n运行中断：', e);
 	results.push({ name: '运行中断', ok: false });
