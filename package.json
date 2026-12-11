@@ -17,7 +17,7 @@
     "shots": "vite build && electron scripts/shot.mjs shots",
     "readme-shots": "vite build && JINRISHI_DEMO=1 electron scripts/shot.mjs docs/screenshots",
     "pack": "vite build && electron-builder --dir",
-    "dist": "vite build && electron-builder"
+    "dist": "vite build && electron-builder && node scripts/compress-dmg.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "file:./vendor/pi/tarballs/earendil-works-pi-coding-agent-1.9.0-487f28c027df.tgz",
@@ -62,7 +62,12 @@
     "files": [
       "electron/**",
       "dist/**",
-      "package.json"
+      "package.json",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.ts",
+      "!**/node_modules/**/*.mts",
+      "!**/node_modules/**/*.cts",
+      "!**/node_modules/**/*.tsbuildinfo"
     ],
     "asarUnpack": [
       "**/*.node"
@@ -83,6 +88,13 @@
       "target": [
         "AppImage"
       ]
+    },
+    "electronLanguages": [
+      "zh_CN",
+      "en"
+    ],
+    "dmg": {
+      "format": "ULFO"
     }
   }
 }
