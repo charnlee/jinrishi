@@ -22,6 +22,16 @@ const INVOKE = new Set([
 	'report:generate',
 	'report:abort',
 	'chat:send',
+	'chat:pickAttachments',
+	'account:list',
+	'account:login',
+	'account:answer',
+	'account:cancel',
+	'account:logout',
+	'mcp:list',
+	'mcp:save',
+	'mcp:delete',
+	'mcp:status',
 	'chat:abort',
 	'chat:reset',
 	'chat:history',
@@ -39,7 +49,7 @@ const INVOKE = new Set([
 	'data:changeDir',
 	'shell:openDataDir',
 ]);
-const EVENTS = new Set(['data:changed', 'report:event', 'chat:event', 'app:navigate', 'settings:changed']);
+const EVENTS = new Set(['data:changed', 'report:event', 'chat:event', 'app:navigate', 'settings:changed', 'login:event']);
 
 contextBridge.exposeInMainWorld('toduo', {
 	invoke(channel, ...args) {

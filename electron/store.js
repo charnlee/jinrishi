@@ -35,7 +35,15 @@ export const DEFAULT_SETTINGS = {
 	thinking: 'off',
 	showTrace: true,
 	quickAddShortcut: 'Alt+Space',
-	perms: { todoWrite: 'auto', todoDelete: 'ask', report: 'auto', navigate: 'auto', settings: 'ask' },
+	perms: { todoWrite: 'auto', todoDelete: 'ask', report: 'auto', navigate: 'auto', settings: 'ask', fileRead: 'auto', fileWrite: 'ask', shell: 'ask', mcp: 'ask' },
+	workDirs: [], // 文件与命令工具可以访问的文件夹（数据目录总是可以访问）
+	// 斜杠命令：在对话框里输入「/名称 补充内容」，展开成下面的正文；$ARGUMENTS 换成补充内容
+	prompts: [
+		{ name: '拆任务', description: '把一件大事拆成小步骤，确认后加入待办', body: '把这件事拆成几个半小时到半天就能做完的小步骤：$ARGUMENTS\n\n先看一下相关日期已有的待办，再给出拆分和排期方案（每一步写清楚做什么、放在哪一天）。先列方案给我确认，我同意后再加到待办里。' },
+		{ name: '晨会', description: '根据昨天和今天的待办，整理晨会发言', body: '看一下昨天和今天的待办，帮我整理一段晨会发言：昨天完成了什么、今天打算做什么、有没有需要协助的地方。简洁，适合口头说，不超过 150 字。$ARGUMENTS' },
+		{ name: '整理', description: '归类、合并今天的待办，先给方案再改', body: '看一下今天的待办，帮我按项目归类、合并重复的、把含糊的描述改具体。先给出修改方案，我确认后再改。$ARGUMENTS' },
+		{ name: '复盘', description: '回顾本周完成情况和下周重点', body: '回顾本周每天的待办和日报：总结完成了什么、哪些没完成以及可能的原因，最后给出下周最该优先做的三件事。$ARGUMENTS' },
+	],
 	dailyTemplate: DEFAULT_DAILY_TEMPLATE,
 	weeklyTemplate: DEFAULT_WEEKLY_TEMPLATE,
 };
@@ -95,6 +103,16 @@ export class SettingsStore {
 	update(patch) {
 		const next = { ...this.value, ...patch };
 		if (patch.perms) next.perms = { ...this.value.perms, ...patch.perms };
+		// 工作文件夹：只收绝对路径，去重，最多 20 个
+		// 斜杠命令：名称不能有空格、不能重复，正文不能为空
+		if (patch.prompts !== undefined) {
+			const seen = new Set();
+			next.prompts = (Array.isArray(patch.prompts) ? patch.prompts : [])
+				.map((p) => ({ name: String(p?.name || '').trim().replace(/^\/+/, ''), description: String(p?.description || '').trim().slice(0, 100), body: String(p?.body || '').trim().slice(0, 4000) }))
+				.filter((p) => p.name && !/\s/.test(p.name) && p.body && !seen.has(p.name) && seen.add(p.name))
+				.slice(0, 50);
+		}
+		if (patch.workDirs !== undefined) next.workDirs = [...new Set((Array.isArray(patch.workDirs) ? patch.workDirs : []).filter((d) => typeof d === 'string' && path.isAbsolute(d)).map((d) => path.resolve(d)))].slice(0, 20);
 		if (!next.dataDir) next.dataDir = this.defaultDataDir;
 		this.value = next;
 		writeFileAtomic(this.file, JSON.stringify(next, null, 2));

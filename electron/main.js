@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, safeS
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from './agent.js';
+import { readAttachment } from './attachments.js';
 import { copyData, countData, isDate, migrateUserDir, SettingsStore, Store, today } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,9 @@ let settings;
 let store;
 let agent;
 
+const openExternal = (url) => {
+	if (/^https?:\/\//i.test(String(url || ''))) shell.openExternal(url);
+};
 const broadcast = (channel, payload) => {
 	for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(channel, payload);
 };
@@ -197,7 +201,38 @@ function registerIpc() {
 	});
 	handle('report:abort', (type, key) => agent.abortReport(type, key));
 
-	handle('chat:send', (textInput, view) => agent.chatSend(String(textInput), view));
+	handle('chat:send', (textInput, view, attachments) => agent.chatSend(String(textInput ?? ''), view, attachments));
+	// 「+」上传：选文件 → 读成附件（图片 / 文本）；读不了的给出原因
+	handle('chat:pickAttachments', async (kind) => {
+		const images = kind === 'image';
+		const picked = await dialog.showOpenDialog(mainWindow, {
+			title: images ? '选择图片' : '选择文件',
+			properties: ['openFile', 'multiSelections'],
+			filters: images ? [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }] : [],
+		});
+		if (picked.canceled) return { attachments: [], errors: [] };
+		const attachments = [];
+		const errors = [];
+		for (const file of picked.filePaths.slice(0, 10)) {
+			try {
+				attachments.push(readAttachment(file));
+			} catch (e) {
+				errors.push(e.message);
+			}
+		}
+		return { attachments, errors };
+	});
+	// 订阅账号登录
+	handle('account:list', () => agent.listAccounts());
+	handle('account:login', (providerId) => agent.login(String(providerId)));
+	handle('account:answer', (loginId, promptId, value) => agent.loginAnswer(String(loginId), String(promptId), value === null ? null : String(value)));
+	handle('account:cancel', (loginId) => agent.loginCancel(String(loginId)));
+	handle('account:logout', (providerId) => agent.logout(String(providerId)));
+	// MCP 服务器
+	handle('mcp:list', () => agent.listMcp());
+	handle('mcp:save', (server, previousName) => agent.saveMcp(server, previousName ? String(previousName) : ''));
+	handle('mcp:delete', (name) => agent.deleteMcp(String(name)));
+	handle('mcp:status', () => agent.mcpStatus());
 	handle('chat:abort', () => agent.chatAbort());
 	handle('chat:reset', () => agent.clearChat());
 	handle('chat:history', () => agent.loadHistory());
@@ -286,6 +321,9 @@ else {
 					: null,
 			emit(channel, payload) {
 				if (channel === 'settings:changed') applySettings(payload);
+				// 登录页面、MCP 授权页面用系统浏览器打开（只放行 http / https）
+				if (channel === 'app:openUrl') return openExternal(payload.url);
+				if (channel === 'login:event' && (payload.type === 'auth_url' || payload.type === 'device_code')) openExternal(payload.url);
 				broadcast(channel, payload);
 			},
 		});
@@ -300,8 +338,15 @@ else {
 	app.on('window-all-closed', () => {
 		if (process.platform !== 'darwin') app.quit();
 	});
-	app.on('will-quit', () => {
+	// 退出前先断开 MCP 服务器（它们是今日事启动的子进程），最多等 3 秒
+	let disposed = false;
+	app.on('will-quit', (e) => {
 		globalShortcut.unregisterAll();
-		agent?.dispose();
+		if (disposed || !agent) return;
+		e.preventDefault();
+		disposed = true;
+		Promise.race([agent.dispose(), new Promise((r) => setTimeout(r, 3000))])
+			.catch(() => {})
+			.finally(() => app.quit());
 	});
 }

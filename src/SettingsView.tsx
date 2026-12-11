@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, errorText, type BuiltinProvider, type ModelInfo, type Perm, type Provider, type ProviderModel, type Settings } from './api';
 import { IconClose } from './icons';
+import { AccountsSection, McpSection, PromptsSection } from './SettingsExtra';
 
 const API_TYPES = [
 	['openai-completions', 'OpenAI 兼容（Chat Completions）'],
@@ -15,6 +16,27 @@ const PERM_ROWS: { key: keyof Settings['perms']; title: string; tools: string }[
 	{ key: 'navigate', title: '切换页面与日期', tools: 'app_navigate' },
 	{ key: 'settings', title: '修改设置', tools: 'settings_update（模型密钥始终不对模型可见）' },
 ];
+const IS_WIN = navigator.userAgent.includes('Windows');
+const FILE_PERM_ROWS: typeof PERM_ROWS = [
+	{ key: 'fileRead', title: '读取文件', tools: 'read · ls · find · grep' },
+	{ key: 'fileWrite', title: '修改文件', tools: 'edit · write' },
+	{ key: 'shell', title: '执行命令', tools: `${IS_WIN ? 'powershell' : 'bash'}（每条命令都会单独询问，不能「都允许」）` },
+];
+function PermSelect({ row, value, onChange }: { row: (typeof PERM_ROWS)[number]; value: Perm; onChange: (v: Perm) => void }) {
+	return (
+		<div className="item">
+			<div className="label">
+				<div>{row.title}</div>
+				<div className="small muted mono">{row.tools}</div>
+			</div>
+			<select className="ctl" aria-label={`${row.title}的权限`} style={{ width: 120 }} value={value} onChange={(e) => onChange(e.target.value as Perm)}>
+				<option value="auto">自动执行</option>
+				<option value="ask">每次询问</option>
+				<option value="off">禁用</option>
+			</select>
+		</div>
+	);
+}
 const emptyModel = (): ProviderModel => ({ id: '', name: '', contextWindow: 128000, maxTokens: 16384, reasoning: false });
 
 function ProviderEditor({ provider, builtin, onSaved, onCancel }: { provider: Provider | null; builtin: BuiltinProvider[]; onSaved: () => Promise<ModelInfo[]>; onCancel: () => void }) {
@@ -107,7 +129,7 @@ function ProviderEditor({ provider, builtin, onSaved, onCancel }: { provider: Pr
 				</label>
 				{kind === 'custom' && (
 					<div className="field wide">
-						<span className="small muted">模型：模型 ID · 上下文长度 · 最大输出 · 是否支持思考</span>
+						<span className="small muted">模型：模型 ID · 上下文长度 · 最大输出 · 是否支持思考 / 看图片</span>
 						{models.map((m, i) => (
 							<div className="model-row" key={i}>
 								<input className="ctl" aria-label="模型 ID" value={m.id} placeholder="my-model" onChange={(e) => setModel(i, { id: e.target.value })} />
@@ -116,6 +138,10 @@ function ProviderEditor({ provider, builtin, onSaved, onCancel }: { provider: Pr
 								<label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
 									<input type="checkbox" checked={m.reasoning} onChange={(e) => setModel(i, { reasoning: e.target.checked })} />
 									思考
+								</label>
+								<label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+									<input type="checkbox" checked={Boolean(m.images)} onChange={(e) => setModel(i, { images: e.target.checked })} />
+									图片
 								</label>
 								<button className="icon-btn" aria-label="移除这个模型" disabled={models.length === 1} onClick={() => setModels((list) => list.filter((_, j) => j !== i))}>
 									<IconClose />
@@ -262,6 +288,7 @@ export function SettingsView({ settings, models, shortcutOk, onChange, onModelsC
 						<option value="high">高</option>
 					</select>
 				</div>
+				<AccountsSection onModelsChanged={onModelsChanged} />
 				<div className="item">
 					<div className="label">
 						<div>模型服务</div>
@@ -327,17 +354,7 @@ export function SettingsView({ settings, models, shortcutOk, onChange, onModelsC
 				<h2>对话与工具</h2>
 				<div className="group">
 				{PERM_ROWS.map((row) => (
-					<div className="item" key={row.key}>
-						<div className="label">
-							<div>{row.title}</div>
-							<div className="small muted mono">{row.tools}</div>
-						</div>
-						<select className="ctl" aria-label={`${row.title}的权限`} style={{ width: 120 }} value={settings.perms[row.key]} onChange={(e) => onChange({ perms: { [row.key]: e.target.value as Perm } })}>
-							<option value="auto">自动执行</option>
-							<option value="ask">每次询问</option>
-							<option value="off">禁用</option>
-						</select>
-					</div>
+					<PermSelect key={row.key} row={row} value={settings.perms[row.key]} onChange={(v) => onChange({ perms: { [row.key]: v } })} />
 				))}
 				<div className="item">
 					<div className="label">
@@ -348,6 +365,45 @@ export function SettingsView({ settings, models, shortcutOk, onChange, onModelsC
 				</div>
 				</div>
 			</section>
+
+			<section>
+				<h2>文件与命令</h2>
+				<p className="small muted section-note">助手可以读写下面这些文件夹里的文件、执行命令，用来读项目资料、整理信息。密钥、SSH、.env 这类文件始终不能访问；数据目录里的待办和报告只能通过待办 / 报告工具修改。文件和命令的改动不能用「撤销更改」恢复。</p>
+				<div className="group">
+				{FILE_PERM_ROWS.map((row) => (
+					<PermSelect key={row.key} row={row} value={settings.perms[row.key]} onChange={(v) => onChange({ perms: { [row.key]: v } })} />
+				))}
+				<div className="item">
+					<div className="label">
+						<div>允许访问的文件夹</div>
+						<div className="small muted">数据目录总是可以访问；第一个文件夹是执行命令的位置。</div>
+					</div>
+					<button
+						className="btn"
+						onClick={async () => {
+							const dir = await api.pickDir();
+							if (dir) onChange({ workDirs: [...settings.workDirs, dir] });
+						}}
+					>
+						添加文件夹
+					</button>
+				</div>
+				{settings.workDirs.map((dir) => (
+					<div className="item" key={dir}>
+						<div className="label">
+							<div className="small mono selectable">{dir}</div>
+						</div>
+						<button className="btn" aria-label={`移除 ${dir}`} onClick={() => onChange({ workDirs: settings.workDirs.filter((d) => d !== dir) })}>
+							移除
+						</button>
+					</div>
+				))}
+				</div>
+			</section>
+
+			<McpSection perm={settings.perms.mcp} onPerm={(v) => onChange({ perms: { mcp: v } })} />
+
+			<PromptsSection prompts={settings.prompts || []} onChange={onChange} />
 
 			<section>
 				<h2>外观</h2>

@@ -253,6 +253,8 @@ export function App() {
 				showTrace={settings.showTrace}
 				hasModel={hasModel}
 				modelName={chatModel ? `${chatModel.provider} / ${chatModel.name}` : ''}
+				modelImages={Boolean(chatModel?.images)}
+				prompts={settings.prompts || []}
 				onClose={() => setChatOpen(false)}
 				onOpenSettings={openSettings}
 			/>

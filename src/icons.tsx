@@ -106,3 +106,20 @@ export const IconMoon = () => (
 		<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
 	</Svg>
 );
+export const IconImage = () => (
+	<Svg size={16}>
+		<rect x="4" y="5" width="16" height="14" rx="2" />
+		<circle cx="9" cy="10" r="1.5" />
+		<path d="M20 16l-4.5-4.5L7 19" />
+	</Svg>
+);
+export const IconPaperclip = () => (
+	<Svg size={16}>
+		<path d="M19 11.5l-6.8 6.8a4.5 4.5 0 0 1-6.4-6.4l7.4-7.4a3 3 0 0 1 4.2 4.2l-7.3 7.3a1.5 1.5 0 0 1-2.1-2.1l6.6-6.6" />
+	</Svg>
+);
+export const IconAdd = ({ size = 18 }: { size?: number }) => (
+	<Svg size={size} sw={1.8}>
+		<path d="M12 5v14M5 12h14" />
+	</Svg>
+);

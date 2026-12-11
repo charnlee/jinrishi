@@ -19,9 +19,23 @@ export async function startFakeModel() {
 				send({}, 'tool_calls');
 			};
 			res.writeHead(200, { 'content-type': 'text/event-stream' });
+			// 测试插话用：消息里带 SLOW 时先停一会儿再回
+			if (lastText.includes('SLOW')) {
+				send({ role: 'assistant', content: '我先想想…' });
+				return setTimeout(() => {
+					send({}, 'stop');
+					res.write('data: [DONE]\n\n');
+					res.end();
+				}, 700);
+			}
 			if (last.role === 'tool') {
 				send({ role: 'assistant', content: '处理好了。' });
 				send({}, 'stop');
+			} else if (lastText.split('\n').at(-1).startsWith('TOOL {')) {
+				// 测试用：「TOOL {"name": "...", "args": {...}}」让假模型调用指定的工具
+				// 只认最后一行：前面可能带着环境信息和之前对话的摘要
+				const { name, args } = JSON.parse(lastText.split('\n').at(-1).slice(5));
+				call(name, args);
 			} else if (lastText.includes('请写')) {
 				send({ role: 'assistant', content: '# 工作日报\n\n## 今日完成\n' });
 				send({ content: '1. 订单导出功能提测' });

@@ -186,6 +186,234 @@ try {
 	assert.equal(agent.reportProgress('daily', today()).generating, false);
 	step('同一篇报告不会并发生成，生成前停止也有效');
 
+	// ---- 文件与命令工具 ----
+	{
+		const work = fs.mkdtempSync(path.join(os.tmpdir(), 'jinrishi-work-'));
+		fs.writeFileSync(path.join(work, 'notes.md'), '# 项目笔记\n下周要上线订单导出\n');
+		fs.writeFileSync(path.join(work, '.env'), 'A=1\nSECRET_TOKEN=sk-should-not-leak\n');
+		fs.writeFileSync(path.join(root, 'outside.txt'), '不在允许范围内的文件');
+		fs.symlinkSync(path.join(root, 'outside.txt'), path.join(work, 'link.txt'));
+		settings.update({ workDirs: [work], perms: { fileRead: 'auto', fileWrite: 'ask', shell: 'ask' } });
+		// 让假模型调用某个工具，返回这次调用的结果文字
+		const useTool = async (name, args) => {
+			events.length = 0;
+			await agent.chatSend(`TOOL ${JSON.stringify({ name, args })}`, { date: today(), tab: 'todo' });
+			const end = events.find((e) => e.type === 'tool_end');
+			assert.ok(end, `${name} 没有被调用`);
+			return { result: String(end.result), denied: end.denied, isError: end.isError };
+		};
+		// 最近一次带工具的请求（生成报告的请求不带工具）
+		const names = () => [...requests].reverse().find((r) => r.tools)?.tools.map((t) => t.function.name) ?? [];
+		await agent.chatSend('你好', { date: today(), tab: 'todo' });
+
+		assert.ok(['read', 'ls', 'find', 'grep', 'edit', 'write', process.platform === 'win32' ? 'powershell' : 'bash'].every((n) => names().includes(n)), names().join());
+		assert.match((await useTool('read', { path: 'notes.md' })).result, /下周要上线订单导出/);
+		step('文件工具：可以读工作文件夹里的文件（相对路径）');
+
+		assert.match((await useTool('read', { path: path.join(root, 'outside.txt') })).result, /不在允许的文件夹里/);
+		assert.match((await useTool('read', { path: 'link.txt' })).result, /不在允许的文件夹里/); // 符号链接指向外面
+		assert.match((await useTool('read', { path: '.env' })).result, /密钥或凭据/);
+		assert.match((await useTool('read', { path: path.join(root, 'agent', 'keys.json') })).result, /应用自己的配置/);
+		assert.match((await useTool('read', { path: '~/.ssh/id_rsa' })).result, /拒绝访问/);
+		const grep = await useTool('grep', { pattern: 'SECRET|项目', path: '.' });
+		assert.match(grep.result, /notes\.md/);
+		assert.doesNotMatch(grep.result, /sk-should-not-leak/);
+		// 带上下文时，周围的行是「文件-行号- 内容」格式，同样不能带出 .env
+		const ctx = await useTool('grep', { pattern: '^A=', context: 3, path: '.' });
+		assert.doesNotMatch(ctx.result, /sk-should-not-leak|\.env/, ctx.result);
+		assert.match((await useTool('find', { pattern: '../**/*.txt' })).result, /不能跳出搜索目录/);
+		assert.match((await useTool('grep', { pattern: 'x', glob: '/etc/*' })).result, /不能跳出搜索目录/);
+		step('文件工具：越界、符号链接、.env、API Key、~/.ssh 一律拒绝，搜索结果不带出 .env');
+
+		answerNext(false);
+		const w1 = await useTool('write', { path: 'plan.md', content: '计划' });
+		assert.equal(fs.existsSync(path.join(work, 'plan.md')), false);
+		assert.ok(w1.denied || /拒绝/.test(w1.result));
+		answerNext(true);
+		await useTool('write', { path: 'plan.md', content: '计划\n第二行' });
+		assert.equal(fs.readFileSync(path.join(work, 'plan.md'), 'utf8'), '计划\n第二行');
+		assert.ok(events.some((e) => e.type === 'confirm' && /新建文件 .*plan\.md.*2 行/.test(e.question)));
+		const dayFile = path.relative(work, store.dayFile(today()));
+		assert.match((await useTool('write', { path: store.dayFile(today()), content: '{}' })).result, /数据目录/);
+		assert.ok(dayFile);
+		step('修改文件：先询问，拒绝就不写；数据目录里的待办文件不能直接改');
+
+		process.env.FAKE_PROVIDER_API_KEY = 'sk-env-should-not-leak';
+		answerNext(true);
+		const sh = await useTool(process.platform === 'win32' ? 'powershell' : 'bash', { command: 'pwd; env' });
+		const ask = events.find((e) => e.type === 'confirm');
+		assert.equal(ask.allowAlways, false); // 执行命令不提供「本次对话都允许」
+		assert.match(ask.question, /pwd; env/);
+		assert.match(sh.result, new RegExp(path.basename(work)));
+		assert.doesNotMatch(sh.result, /sk-env-should-not-leak/);
+		delete process.env.FAKE_PROVIDER_API_KEY;
+		step('执行命令：每条都询问、在工作文件夹里执行、不带出环境变量里的密钥');
+
+		settings.update({ perms: { fileRead: 'off', fileWrite: 'off', shell: 'off' } });
+		await agent.chatSend('你好', { date: today(), tab: 'todo' });
+		assert.equal(names().some((n) => ['read', 'write', 'edit', 'bash', 'powershell', 'grep'].includes(n)), false);
+		settings.update({ perms: { fileRead: 'auto', fileWrite: 'ask', shell: 'ask' }, workDirs: [] });
+		step('文件与命令工具可以在设置里禁用');
+	}
+
+	// ---- 附件、斜杠命令、插话、MCP、账号登录 ----
+	{
+		const lastUser = () => {
+			const msgs = [...requests].reverse().find((r) => r.tools)?.messages ?? [];
+			return [...msgs].reverse().find((m) => m.role === 'user');
+		};
+		const userText = (m) => (typeof m.content === 'string' ? m.content : m.content.map((c) => c.text || '').join(''));
+
+		// 文本文件附件：内容附在消息后面；二进制文件拒绝
+		const work = fs.mkdtempSync(path.join(os.tmpdir(), 'jinrishi-att-'));
+		fs.writeFileSync(path.join(work, '会议纪要.md'), '- 周三前给出排期\n');
+		fs.writeFileSync(path.join(work, 'bin.dat'), Buffer.from([1, 2, 0, 3]));
+		const { readAttachment } = await import('../electron/attachments.js');
+		const file = readAttachment(path.join(work, '会议纪要.md'));
+		assert.throws(() => readAttachment(path.join(work, 'bin.dat')), /不是文本文件/);
+		r = await agent.chatSend('看看这个', { date: today(), tab: 'todo' }, [file]);
+		assert.equal(r.error, null);
+		assert.match(userText(lastUser()), /看看这个[\s\S]*<附件 文件名="会议纪要\.md">[\s\S]*周三前给出排期/);
+		assert.match(JSON.stringify(agent.transcript.at(-2)), /附件：会议纪要\.md/);
+		step('上传文件：文本内容附在消息里，二进制文件拒绝');
+
+		// 图片：模型不支持就提示；支持看图的模型收到图片
+		const png = { kind: 'image', name: 'a.png', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }; // 1×1 的真 PNG
+		r = await agent.chatSend('图里是什么', { date: today(), tab: 'todo' }, [png]);
+		assert.match(r.error || '', /不支持看图片/);
+		await agent.saveProvider({ id: 'fake', name: '假服务', baseUrl, api: 'openai-completions', models: [{ id: 'fake-model' }, { id: 'fake-vision', images: true }] });
+		assert.equal((await agent.listModels()).find((m) => m.ref === 'fake/fake-vision').images, true);
+		settings.update({ chatModel: 'fake/fake-vision' });
+		r = await agent.chatSend('图里是什么', { date: today(), tab: 'todo' }, [png]);
+		assert.equal(r.error, null);
+		assert.ok(lastUser().content.some((c) => c.type === 'image_url' && c.image_url.url.startsWith('data:image/png;base64,')), JSON.stringify(lastUser().content.map((c) => c.type || c)).slice(0, 300) + JSON.stringify(lastUser().content).slice(-300));
+		await assert.rejects(agent.chatSend('x', { date: today(), tab: 'todo' }, [{ kind: 'image', name: 'x.svg', mimeType: 'image/svg+xml', data: 'AAAA' }]), /不支持的图片格式/);
+		settings.update({ chatModel: 'fake/fake-model' });
+		step('上传图片：不支持看图的模型会提示，支持的模型收到图片');
+
+		// 斜杠命令
+		r = await agent.chatSend('/晨会 重点说导出功能', { date: today(), tab: 'todo' });
+		assert.match(userText(lastUser()), /晨会发言[\s\S]*重点说导出功能/);
+		assert.doesNotMatch(userText(lastUser()), /\$ARGUMENTS/);
+		r = await agent.chatSend('/拆任务 上线订单导出', { date: today(), tab: 'todo' });
+		assert.match(userText(lastUser()), /拆成几个[\s\S]*上线订单导出[\s\S]*先列方案/);
+		await agent.chatSend('/不存在的指令', { date: today(), tab: 'todo' });
+		assert.match(userText(lastUser()), /\/不存在的指令$/);
+		settings.update({ prompts: [{ name: 'a b', body: 'x' }, { name: '/周报', description: '', body: '写周报 $ARGUMENTS' }, { name: '周报', body: '重复' }] });
+		assert.deepEqual(settings.get().prompts.map((p) => p.name), ['周报']);
+		step('斜杠命令：展开模板和参数；不认识的原样发送；设置里名称校验、去重');
+
+		// 插话：上一条还在进行时再发，送进同一轮
+		events.length = 0;
+		const slow = agent.chatSend('SLOW 先想一下', { date: today(), tab: 'todo' });
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		const steer = await agent.chatSend('顺便把报销也加上', { date: today(), tab: 'todo' });
+		assert.equal(steer.steered, true);
+		const first = await slow;
+		assert.equal(first.error, null);
+		assert.equal(steer.turnId, first.turnId);
+		assert.ok(events.some((e) => e.type === 'steer' && e.text === '顺便把报销也加上'));
+		assert.ok(requests.some((q) => JSON.stringify(q.messages).includes('顺便把报销也加上')), '插话没有送到模型');
+		assert.ok(store.getDay(today()).todos.some((t) => t.text === '周五前提交报销单'));
+		assert.match(agent.transcript.at(-2).text, /（插话）顺便把报销也加上/);
+		// 以「/」开头的插话也能送达，不会被当成 pi 的命令
+		const slow2 = agent.chatSend('SLOW 再想一下', { date: today(), tab: 'todo' });
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		assert.equal((await agent.chatSend('/mcp 为什么没连上', { date: today(), tab: 'todo' })).steered, true);
+		await slow2;
+		assert.ok(requests.some((q) => JSON.stringify(q.messages).includes('/mcp 为什么没连上')));
+		step('插话：进行中发的消息进入同一轮，模型接着处理');
+
+		// MCP：接入一个本地服务器，工具出现在对话里，调用前询问
+		agent.saveMcp({ name: 'demo', command: process.execPath, args: [path.resolve('scripts/fake-mcp.mjs')] });
+		assert.throws(() => agent.saveMcp({ name: 'bad name', command: 'x' }), /名称只能用/);
+		assert.throws(() => agent.saveMcp({ name: 'demo', command: 'other' }), /已经有叫「demo」/);
+		assert.equal(agent.listMcp()[0].command, process.execPath);
+		assert.throws(() => agent.saveMcp({ name: 'x', url: 'ftp://a' }), /http/);
+		assert.equal(fs.statSync(path.join(root, 'agent', 'mcp.json')).mode & 0o077, 0);
+		// 检查连接和发消息同时触发会话重建：只建一个会话，只启动一个 MCP 进程
+		const { execSync: ps } = await import('node:child_process');
+		const mcpProcs = () => ps('ps -A -o pid,ppid,command').toString().split('\n').filter((l) => l.includes('fake-mcp.mjs') && l.includes(String(process.pid))).length;
+		const [, concurrent] = await Promise.all([agent.mcpStatus(), agent.chatSend('你好', { date: today(), tab: 'todo' })]);
+		assert.equal(concurrent.error, null);
+		assert.equal(agent.sessions.size, 1);
+		assert.equal(mcpProcs(), 1);
+		const status = await agent.mcpStatus();
+		assert.deepEqual(status, [{ name: 'demo', tools: ['echo'] }]);
+		const names = () => [...requests].reverse().find((q) => q.tools)?.tools.map((t) => t.function.name) ?? [];
+		await agent.chatSend('你好', { date: today(), tab: 'todo' });
+		assert.ok(names().includes('mcp__demo__echo'), names().join());
+		assert.equal(names().some((n) => ['codemode', 'tool_search'].includes(n)), false);
+		const useTool = async (name, args) => {
+			events.length = 0;
+			await agent.chatSend(`TOOL ${JSON.stringify({ name, args })}`, { date: today(), tab: 'todo' });
+			return events.find((e) => e.type === 'tool_end');
+		};
+		answerNext(false);
+		let end = await useTool('mcp__demo__echo', { text: '你好' });
+		assert.ok(end.denied || /拒绝/.test(end.result), JSON.stringify(end));
+		assert.ok(events.some((e) => e.type === 'confirm' && /demo/.test(e.question)));
+		answerNext(true);
+		end = await useTool('mcp__demo__echo', { text: '你好' });
+		assert.match(end.result, /echo: 你好/);
+		assert.ok(events.some((e) => e.type === 'tool_start' && e.label === 'demo · echo'));
+		settings.update({ perms: { mcp: 'off' } });
+		await agent.chatSend('你好', { date: today(), tab: 'todo' });
+		assert.equal(names().some((n) => n.startsWith('mcp__')), false);
+		settings.update({ perms: { mcp: 'ask' } });
+		agent.deleteMcp('demo');
+		await agent.chatSend('你好', { date: today(), tab: 'todo' });
+		await Promise.all([...agent.closings]);
+		const { execSync } = await import('node:child_process');
+		const alive = () => execSync('ps -A -o pid,ppid,command').toString().split('\n').filter((l) => l.includes('fake-mcp.mjs') && l.includes(String(process.pid)));
+		for (let i = 0; i < 20 && alive().length; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.deepEqual(alive(), [], 'MCP 服务器进程没有结束');
+		assert.equal(names().some((n) => n.startsWith('mcp__')), false);
+		step('MCP：工具出现在对话里，调用前询问，拒绝不执行；可以禁用、删除');
+
+		// MCP 服务器的登录令牌：加密存在应用目录，不写到 ~/.pi
+		const { EncryptedAuthBackend } = await import('../electron/mcp.js');
+		const authFile = path.join(root, 'agent', 'mcp-auth.json');
+		const backend = new EncryptedAuthBackend(authFile, { encode: (t) => agent.encodeKey(t), decode: (e) => agent.decodeKey(e), write: (f, t) => fs.writeFileSync(f, t, { mode: 0o600 }) });
+		await backend.withLockAsync(async () => ({ result: null, next: JSON.stringify({ demo: { tokens: { access_token: 'mcp-tok-secret' } } }) }));
+		assert.doesNotMatch(fs.readFileSync(authFile, 'utf8'), /mcp-tok-secret/);
+		assert.match(backend.withLock((cur) => ({ result: cur })), /mcp-tok-secret/);
+		step('MCP 登录令牌加密保存在应用目录');
+
+		// 订阅账号：可登录的服务列表；凭据加密保存；登录过程中的提问能取消
+		const accounts = await agent.listAccounts();
+		assert.ok(accounts.some((a) => a.id === 'github-copilot') && accounts.some((a) => a.id === 'openai-codex'), accounts.map((a) => a.id).join());
+		assert.equal(accounts.some((a) => a.id === 'anthropic'), false);
+		await agent.credentials.modify('test-provider', async () => ({ type: 'oauth', access: 'tok-secret-123', refresh: 'r', expires: Date.now() + 1e6 }));
+		assert.doesNotMatch(fs.readFileSync(path.join(root, 'agent', 'accounts.json'), 'utf8'), /tok-secret-123/);
+		assert.equal((await agent.credentials.read('test-provider')).access, 'tok-secret-123');
+		await agent.credentials.delete('test-provider');
+		assert.equal(await agent.credentials.read('test-provider'), undefined);
+		events.length = 0;
+		const login = agent.login('github-copilot');
+		let ask;
+		for (let i = 0; i < 100 && !ask; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			ask = events.find((e) => e.channel === 'login:event' && e.type === 'prompt');
+		}
+		assert.ok(ask, `登录没有发出提问：${JSON.stringify(events.filter((e) => e.channel === 'login:event'))}`);
+		agent.loginCancel(ask.loginId);
+		await assert.rejects(login, /取消/);
+		assert.equal(agent.logins.size, 0);
+		assert.ok(events.some((e) => e.type === 'prompt_closed' && e.promptId === ask.promptId));
+		// 还没收到登录编号时按服务 id 取消；取消后可以再次登录
+		const early = agent.login('github-copilot');
+		agent.loginCancel('github-copilot');
+		await assert.rejects(early, /取消/);
+		assert.equal(agent.logins.size, 0);
+		const again = agent.login('github-copilot');
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.equal(agent.logins.size, 1);
+		agent.loginCancel('github-copilot');
+		await assert.rejects(again, /取消/);
+		step(`订阅账号：${accounts.length} 个服务可登录，凭据加密保存，登录可取消`);
+	}
+
 	// 分组：新建、改名（待办跟着改）、删除（待办变未分组）、新的一天沿用之前的分组
 	const g = addDays(today(), 30);
 	const groups = (d = g) => store.getDay(d).groups;
@@ -209,7 +437,7 @@ try {
 	assert.deepEqual(restarted.loadHistory(), [{ id: 1, role: 'user', text: '你好' }]);
 	const lastPrompt = () => JSON.stringify(requests.filter((r) => r.messages.at(-1).role === 'user').at(-1).messages.at(-1)); // 最近一条由用户消息触发的请求
 	await restarted.chatSend('随便说点什么', { date: today(), tab: 'todo' });
-	assert.ok(lastPrompt().includes('之前的对话记录') && lastPrompt().includes('切到深色主题'), lastPrompt().slice(0, 300));
+	assert.ok(lastPrompt().includes('之前的对话记录') && lastPrompt().includes('顺便把报销也加上'), lastPrompt().slice(0, 300));
 	await restarted.chatSend('再说一句', { date: today(), tab: 'todo' });
 	assert.ok(!lastPrompt().includes('之前的对话记录'));
 	restarted.clearChat();
@@ -372,7 +600,7 @@ try {
 	step(`连接失败时返回错误：${bad.message.slice(0, 60)}`);
 	console.log('\n全部通过');
 } finally {
-	agent.dispose();
+	await agent.dispose();
 	close();
 	fs.rmSync(root, { recursive: true, force: true });
 }

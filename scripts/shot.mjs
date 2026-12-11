@@ -37,7 +37,7 @@ write(path.join(userDir, 'data/days', `${today}.json`), {
 		{ id: 5, text: '参加 Q1 需求评审', tag: '规划', done: true, note: '', createdAt: iso(9, 8), doneAt: iso(15, 5) },
 	],
 });
-write(path.join(userDir, 'agent/models.json'), { providers: { [demo ? 'demo' : 'fake']: { name: demo ? '演示' : '假服务', baseUrl: fake.baseUrl, api: 'openai-completions', apiKey: 'sk-test', models: [{ id: 'fake-model', name: demo ? 'demo-model' : 'fake-model', input: ['text'], contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } });
+write(path.join(userDir, 'agent/models.json'), { providers: { [demo ? 'demo' : 'fake']: { name: demo ? '演示' : '假服务', baseUrl: fake.baseUrl, api: 'openai-completions', apiKey: 'sk-test', models: [{ id: 'fake-model', name: demo ? 'demo-model' : 'fake-model', input: ['text', 'image'], contextWindow: 128000, maxTokens: 16384, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } });
 write(path.join(userDir, 'settings.json'), { quickAddShortcut: '' });
 
 await import('../electron/main.js');
@@ -162,6 +162,8 @@ app.whenReady().then(async () => {
 		await sleep(300);
 		await sleep(500);
 		await shot('7-settings');
+		await js(`[...document.querySelectorAll('h2')].find((h) => h.textContent === '文件与命令')?.scrollIntoView({ block: 'start' })`);
+		await shot('7b-settings-files');
 		await click('.btn', '添加模型服务');
 		await js(`document.querySelector('.content').scrollTo({ top: 150, behavior: 'instant' })`);
 		await shot('8-settings-provider');
@@ -179,6 +181,71 @@ app.whenReady().then(async () => {
 		await waitIdle();
 		await sleep(600);
 		await shot('10-chat-markdown');
+
+		// 「+」：鼠标移上去出菜单，移进菜单里不消失
+		const rect = (sel) => js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+		const plus = await rect('.add-btn');
+		win.webContents.sendInputEvent({ type: 'mouseMove', x: plus.x, y: plus.y });
+		await sleep(200);
+		if (!(await js(`Boolean(document.querySelector('.add-pop'))`))) errors.push('鼠标移到「+」上没有出现菜单');
+		const item = await rect('.add-pop button:last-child');
+		win.webContents.sendInputEvent({ type: 'mouseMove', x: plus.x + 4, y: Math.round((plus.y + item.y) / 2) });
+		win.webContents.sendInputEvent({ type: 'mouseMove', x: item.x, y: item.y });
+		await sleep(200);
+		if (!(await js(`[...document.querySelectorAll('.add-pop button')].map((b) => b.textContent).join()`)).includes('上传文件')) errors.push('鼠标移进菜单时菜单消失了');
+		await shot('12-chat-plus-menu');
+		win.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 });
+		await sleep(200);
+		if (await js(`Boolean(document.querySelector('.add-pop'))`)) errors.push('鼠标移开后菜单没有收起');
+
+		// 拖进一张图片和一个文本文件，发出去
+		await js(`(async () => {
+			const c = document.createElement('canvas'); c.width = 120; c.height = 80;
+			const g = c.getContext('2d'); g.fillStyle = '#2563eb'; g.fillRect(0, 0, 120, 80); g.fillStyle = '#fff'; g.fillRect(20, 20, 80, 40);
+			const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+			const dt = new DataTransfer();
+			dt.items.add(new File([blob], '白板照片.png', { type: 'image/png' }));
+			dt.items.add(new File(['- 周三前给出排期\\n- 导出功能下周上线'], '会议纪要.md', { type: 'text/markdown' }));
+			document.querySelector('.chat-box').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+		})()`);
+		await sleep(400);
+		const chips = await js(`document.querySelectorAll('.chat-box .att').length`);
+		if (chips !== 2) errors.push(`拖入两个文件后附件数是 ${chips}`);
+		await type('.chat-box textarea', '根据纪要和白板加待办');
+		await shot('13-chat-attachments');
+		await js(`document.querySelector('.send').click()`);
+		await waitIdle();
+		const sent = await js(`document.querySelectorAll('.msg-user .att').length`);
+		if (sent !== 2) errors.push(`发出的消息里附件数是 ${sent}`);
+		const req = fake.requests.at(-1)?.messages.findLast((m) => m.role === 'user');
+		const parts = JSON.stringify(req?.content ?? '');
+		if (!parts.includes('image_url') || !parts.includes('导出功能下周上线')) errors.push('模型没有收到图片或文件内容');
+		await shot('14-chat-attachment-sent');
+
+		// 斜杠命令
+		await type('.chat-box textarea', '/');
+		await sleep(200);
+		const slash = await js(`[...document.querySelectorAll('.slash-menu button strong')].map((b) => b.textContent).join()`);
+		if (!slash.includes('/拆任务')) errors.push(`斜杠菜单：${slash}`);
+		await shot('15-chat-slash');
+		await js(`document.querySelector('.chat-box textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))`);
+		await sleep(100);
+		const filled = await js(`document.querySelector('.chat-box textarea').value`);
+		if (!/^\/\S+ $/.test(filled)) errors.push(`按 Tab 没有选中指令：${JSON.stringify(filled)}`);
+		await type('.chat-box textarea', '');
+
+		// 设置：账号、MCP、快捷指令
+		await js(`document.querySelector('[aria-label="设置"]').click()`);
+		await sleep(600);
+		await js(`[...document.querySelectorAll('h2')].find((h) => h.textContent === 'MCP 服务')?.scrollIntoView({ block: 'start' })`);
+		await click('.btn', '添加服务器');
+		await sleep(200);
+		await shot('16-settings-mcp');
+		await click('.btn', '取消');
+		await js(`document.querySelector('.content').scrollTo({ top: 0, behavior: 'instant' })`);
+		await js(`(() => { const s = document.querySelector('[aria-label="选择要登录的服务"]'); return [...s.options].map((o) => o.textContent).join('、'); })()`).then((t) => console.log('可登录：', t));
+		await js(`document.querySelector('[aria-label="返回"]').click()`);
+		await sleep(400);
 		const before = await js(`document.querySelector('.chat').offsetWidth`);
 		await js(`(() => { const h = document.querySelector('.chat-resizer'); const x = h.getBoundingClientRect().left; h.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x })); window.dispatchEvent(new PointerEvent('pointermove', { clientX: x - 180 })); window.dispatchEvent(new PointerEvent('pointerup', { clientX: x - 180 })); })()`);
 		await sleep(300);

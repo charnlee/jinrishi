@@ -51,9 +51,48 @@ export interface Settings {
 	thinking: 'off' | 'low' | 'medium' | 'high';
 	showTrace: boolean;
 	quickAddShortcut: string;
-	perms: { todoWrite: Perm; todoDelete: Perm; report: Perm; navigate: Perm; settings: Perm };
+	perms: { todoWrite: Perm; todoDelete: Perm; report: Perm; navigate: Perm; settings: Perm; fileRead: Perm; fileWrite: Perm; shell: Perm; mcp: Perm };
+	workDirs: string[];
+	prompts: PromptTemplate[];
 	dailyTemplate: string;
 	weeklyTemplate: string;
+}
+export interface PromptTemplate {
+	name: string;
+	description: string;
+	body: string;
+}
+/** 对话附件：图片（base64）或文本文件 */
+export interface Attachment {
+	kind: 'image' | 'file';
+	name: string;
+	mimeType?: string;
+	data?: string;
+	text?: string;
+	truncated?: boolean;
+}
+export interface Account {
+	id: string;
+	name: string;
+	label: string;
+	subscription: boolean;
+	signedIn: boolean;
+}
+export type LoginEvent = { loginId: string; providerId: string } & (
+	| { type: 'auth_url' | 'device_code' | 'info' | 'progress'; message: string; url: string; code: string; links: { url: string; label?: string }[] }
+	| { type: 'prompt'; promptId: string; kind: 'text' | 'secret' | 'select' | 'manual_code'; message: string; placeholder: string; options: { id: string; label: string }[] }
+	| { type: 'prompt_closed'; promptId: string }
+	| { type: 'done' }
+	| { type: 'error'; message: string }
+);
+export interface McpServer {
+	name: string;
+	enabled: boolean;
+	command: string;
+	args: string[];
+	env: Record<string, string>;
+	url: string;
+	headers: Record<string, string>;
 }
 export interface ModelInfo {
 	ref: string;
@@ -61,6 +100,7 @@ export interface ModelInfo {
 	id: string;
 	name: string;
 	reasoning: boolean;
+	images: boolean;
 	configured: boolean;
 }
 export interface ProviderModel {
@@ -69,6 +109,7 @@ export interface ProviderModel {
 	contextWindow: number;
 	maxTokens: number;
 	reasoning: boolean;
+	images?: boolean;
 }
 export interface Provider {
 	id: string;
@@ -100,9 +141,10 @@ export type ChatEvent =
 	| { turnId: number; type: 'start' }
 	| { turnId: number; type: 'text'; delta: string }
 	| { turnId: number; type: 'tool_start'; callId: string; tool: string; label: string; args: unknown }
-	| { turnId: number; type: 'confirm'; callId: string; question: string }
+	| { turnId: number; type: 'confirm'; callId: string; question: string; allowAlways?: boolean }
 	| { turnId: number; type: 'confirm_done'; callId: string; allow: boolean }
 	| { turnId: number; type: 'tool_end'; callId: string; isError: boolean; denied: boolean; result: string }
+	| { turnId: number; type: 'steer'; text: string; attachments: { kind: Attachment['kind']; name: string }[] }
 	| { turnId: number; type: 'done'; error: string | null; canUndo: boolean };
 export interface NavigateEvent {
 	view: Tab | 'settings';
@@ -141,7 +183,18 @@ export const api = {
 	listReports: (): Promise<{ type: ReportType; key: string }[]> => bridge.invoke('report:list'),
 	generateReport: (type: ReportType, date: string): Promise<{ ok: boolean; message?: string }> => bridge.invoke('report:generate', type, date),
 	abortReport: (type: ReportType, key: string): Promise<void> => bridge.invoke('report:abort', type, key),
-	chatSend: (text: string, view: { date: string; tab: Tab }): Promise<{ turnId: number; error: string | null }> => bridge.invoke('chat:send', text, view),
+	/** 上一条还在处理时发出的消息是「插话」：返回 steered: true */
+	chatSend: (text: string, view: { date: string; tab: Tab }, attachments: Attachment[] = []): Promise<{ turnId: number; error: string | null; steered?: boolean }> => bridge.invoke('chat:send', text, view, attachments),
+	pickAttachments: (kind: 'image' | 'file'): Promise<{ attachments: Attachment[]; errors: string[] }> => bridge.invoke('chat:pickAttachments', kind),
+	listAccounts: (): Promise<Account[]> => bridge.invoke('account:list'),
+	login: (providerId: string): Promise<Account[]> => bridge.invoke('account:login', providerId),
+	loginAnswer: (loginId: string, promptId: string, value: string | null): Promise<void> => bridge.invoke('account:answer', loginId, promptId, value),
+	loginCancel: (loginId: string): Promise<void> => bridge.invoke('account:cancel', loginId),
+	logout: (providerId: string): Promise<Account[]> => bridge.invoke('account:logout', providerId),
+	listMcp: (): Promise<McpServer[]> => bridge.invoke('mcp:list'),
+	saveMcp: (server: McpServer, previousName?: string): Promise<McpServer[]> => bridge.invoke('mcp:save', server, previousName),
+	deleteMcp: (name: string): Promise<McpServer[]> => bridge.invoke('mcp:delete', name),
+	mcpStatus: (): Promise<{ name: string; tools: string[] }[]> => bridge.invoke('mcp:status'),
 	chatAbort: (): Promise<void> => bridge.invoke('chat:abort'),
 	chatReset: (): Promise<void> => bridge.invoke('chat:reset'),
 	chatHistory: (): Promise<unknown[]> => bridge.invoke('chat:history'),
@@ -158,7 +211,7 @@ export const api = {
 	pickDir: (): Promise<string | null> => bridge.invoke('dialog:pickDir'),
 	changeDataDir: (): Promise<{ changed: boolean; copied?: number; from?: string }> => bridge.invoke('data:changeDir'),
 	openDataDir: (): Promise<void> => bridge.invoke('shell:openDataDir'),
-	on: <T,>(channel: 'data:changed' | 'report:event' | 'chat:event' | 'app:navigate' | 'settings:changed', listener: (payload: T) => void) => bridge.on(channel, listener),
+	on: <T,>(channel: 'data:changed' | 'report:event' | 'chat:event' | 'app:navigate' | 'settings:changed' | 'login:event', listener: (payload: T) => void) => bridge.on(channel, listener),
 };
 
 /** Electron 的 IPC 会把错误包成 "Error invoking remote method 'x': Error: 原因"，这里只取原因。 */
