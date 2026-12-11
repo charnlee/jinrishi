@@ -328,10 +328,12 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
 	app.on('second-instance', () => {
-		if (mainWindow) {
-			if (mainWindow.isMinimized()) mainWindow.restore();
-			mainWindow.focus();
-		}
+		// 主窗口已经关掉（macOS 上关窗口不退出）时，重新打开一个，而不是什么都不做
+		if (!app.isReady()) return;
+		if (!mainWindow || mainWindow.isDestroyed()) return createMainWindow();
+		if (mainWindow.isMinimized()) mainWindow.restore();
+		mainWindow.show();
+		mainWindow.focus();
 	});
 	app.whenReady().then(() => {
 		// 开发时（未打包）程序坞显示的是 Electron 默认图标，换成应用图标；打包后由安装包自带。
@@ -375,8 +377,10 @@ else {
 		if (disposed || !agent) return;
 		e.preventDefault();
 		disposed = true;
+		// 在 will-quit 里拦下之后再调 app.quit() 不一定生效，进程会没有窗口地一直挂着，
+		// 下次打开时被单实例锁挡住，表现为「打不开」。收尾完成后直接 app.exit()
 		Promise.race([agent.dispose(), new Promise((r) => setTimeout(r, 3000))])
 			.catch(() => {})
-			.finally(() => app.quit());
+			.finally(() => app.exit(0));
 	});
 }
