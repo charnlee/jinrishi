@@ -64,7 +64,7 @@ app.whenReady().then(async () => {
 	const waitIdle = async () => {
 		for (let i = 0; i < 100; i++) {
 			await sleep(150);
-			if (!(await js(`Boolean(document.querySelector('.busy, .step.run'))`))) return;
+			if (!(await js(`Boolean(document.querySelector('.status-line, .tl-row.tl-step.run'))`))) return;
 		}
 		errors.push('timeout waiting for idle');
 	};
@@ -150,7 +150,9 @@ app.whenReady().then(async () => {
 		await shot('3-chat-confirm');
 		await click('.step-ask .btn', '允许');
 		await waitIdle();
-		await click('.step-head', '添加待办');
+		await click('.trace-head', '步操作');
+		await sleep(300);
+		await click('.tl-head', '添加');
 		await shot('4-chat-after-delete');
 		await type('.chat-box textarea', '生成今天的日报');
 		await js(`document.querySelector('.send').click()`);
@@ -233,6 +235,61 @@ app.whenReady().then(async () => {
 		const filled = await js(`document.querySelector('.chat-box textarea').value`);
 		if (!/^\/\S+ $/.test(filled)) errors.push(`按 Tab 没有选中指令：${JSON.stringify(filled)}`);
 		await type('.chat-box textarea', '');
+
+		// 思考过程：思考时展开，结束后收起成「思考了 N 秒」
+		await js(`document.querySelector('[aria-label="新对话"]').click()`);
+		await sleep(300);
+		await type('.chat-box textarea', 'THINK 今天先做什么');
+		await js(`document.querySelector('.send').click()`);
+		await waitIdle();
+		const thought = await js(`document.querySelector('.tl-row.thinking .tl-head')?.textContent || ''`);
+		if (!/思考了/.test(thought)) errors.push(`思考过程标题：${thought}`);
+		await click('.tl-row.thinking .tl-head', '思考');
+		await sleep(200);
+		if (!(await js(`document.querySelector('.thinking-text')?.textContent || ''`)).includes('轻重缓急')) errors.push('展开后看不到思考内容');
+		await shot('17-chat-thinking');
+
+		// 计划卡片：取消一项、加入待办、看改动
+		await type('.chat-box textarea', '帮我把上线拆一下');
+		await js(`document.querySelector('.send').click()`);
+		await waitIdle();
+		const planItems = await js(`document.querySelectorAll('.plan-item').length`);
+		if (planItems !== 3) errors.push(`计划卡片有 ${planItems} 项`);
+		await js(`document.querySelectorAll('.plan-item input[type=checkbox]')[2].click()`);
+		await sleep(150);
+		await shot('18-chat-plan');
+		await click('.plan-foot .btn', '加入待办');
+		await sleep(500);
+		const tomorrow = fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+		const added = JSON.parse(fs.readFileSync(path.join(userDir, 'data/days', `${tomorrow}.json`), 'utf8')).todos.map((t) => t.text);
+		if (!added.includes('联调导出接口')) errors.push(`加入后明天的待办：${added.join('、')}`);
+		const after = fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3));
+		if (fs.existsSync(path.join(userDir, 'data/days', `${after}.json`)) && JSON.parse(fs.readFileSync(path.join(userDir, 'data/days', `${after}.json`), 'utf8')).todos.some((t) => t.text === '上线并通知运营')) errors.push('取消勾选的那项也被加进去了');
+		if (!(await js(`document.querySelector('.plan-foot')?.textContent || ''`)).includes('已加入 2 条')) errors.push('计划卡片没有显示已加入');
+		await shot('19-chat-plan-applied');
+
+		// 改动汇总 + 键盘确认
+		await type('.chat-box textarea', '把 #2 删掉');
+		await js(`document.querySelector('.send').click()`);
+		for (let i = 0; i < 40 && !(await js(`Boolean(document.querySelector('.confirm-banner'))`)); i++) await sleep(100);
+		if (!(await js(`Boolean(document.querySelector('.confirm-banner'))`))) errors.push('等确认时输入框上方没有提示');
+		await shot('20-chat-confirm-banner');
+		// 焦点在别的输入框里时按回车，不能被当成「允许」
+		await js(`document.querySelector('.add input, input').focus()`);
+		win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+		win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+		await sleep(300);
+		if (!(await js(`Boolean(document.querySelector('.confirm-banner'))`))) errors.push('在别的输入框里按回车也允许了操作');
+		await js(`document.activeElement.blur()`);
+		win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+		win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+		win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+		await waitIdle();
+		const changes = await js(`document.querySelector('.msg-bot:last-child .changes-chips')?.textContent || ''`);
+		if (!changes.includes('删除 1 条')) errors.push(`回车确认后改动汇总：${changes}`);
+		await click('.msg-bot:last-child .changes-head', '改动');
+		await sleep(200);
+		await shot('21-chat-changes');
 
 		// 设置：账号、MCP、快捷指令
 		await js(`document.querySelector('[aria-label="设置"]').click()`);

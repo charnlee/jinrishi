@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react';
-import { api, type Attachment, type ChatEvent } from './api';
+import { api, type Attachment, type ChatEvent, type PlanItem, type TurnChanges } from './api';
 
 export interface Step {
 	kind: 'step';
@@ -11,9 +11,29 @@ export interface Step {
 	result: string;
 	question: string;
 	allowAlways?: boolean;
+	preview?: string;
 	open: boolean;
+	/** 界面收到开始、结束的时间，用来算耗时 */
+	start?: number;
+	end?: number;
 }
-export type Item = { kind: 'text'; text: string } | Step;
+export interface Thinking {
+	kind: 'thinking';
+	text: string;
+	start: number;
+	end?: number;
+}
+export interface Plan {
+	kind: 'plan';
+	callId: string;
+	title: string;
+	note: string;
+	items: (PlanItem & { on: boolean })[];
+	/** 已加入待办的位置；撤销后清空并标记 undone */
+	applied?: { date: string; id: number }[];
+	undone?: boolean;
+}
+export type Item = { kind: 'text'; text: string } | Step | Thinking | Plan;
 /** 消息里显示的附件：preview 是图片缩略图（只在本次运行里有，不保存） */
 export interface ShownAttachment {
 	kind: Attachment['kind'];
@@ -23,9 +43,9 @@ export interface ShownAttachment {
 export type Message =
 	| { id: number; role: 'user'; text: string; attachments?: ShownAttachment[]; steer?: boolean }
 	// continued：这一轮中途用户插了话，后面的回复接在插话下面的新气泡里
-	| { id: number; role: 'bot'; turnId: number | null; items: Item[]; busy: boolean; error: string | null; canUndo: boolean; undone: boolean; continued?: boolean };
+	| { id: number; role: 'bot'; turnId: number | null; items: Item[]; busy: boolean; error: string | null; canUndo: boolean; undone: boolean; continued?: boolean; startedAt?: number; ms?: number; changes?: TurnChanges };
 
-type Action = { type: 'send'; text: string; attachments?: ShownAttachment[] } | { type: 'event'; event: ChatEvent } | { type: 'toggle'; turnId: number; callId: string } | { type: 'undone'; turnId: number } | { type: 'undoFailed'; turnId: number; message: string } | { type: 'fail'; message: string } | { type: 'reset' } | { type: 'load'; messages: Message[] };
+type Action = { type: 'send'; text: string; attachments?: ShownAttachment[] } | { type: 'event'; event: ChatEvent } | { type: 'toggle'; turnId: number; callId: string } | { type: 'plan'; turnId: number; callId: string; patch: Partial<Plan> } | { type: 'undone'; turnId: number } | { type: 'undoFailed'; turnId: number; message: string } | { type: 'fail'; message: string } | { type: 'reset' } | { type: 'load'; messages: Message[] };
 
 /**
  * 把上次保存的消息整理成可以直接显示的样子：
@@ -39,8 +59,10 @@ function restore(saved: unknown[]): Message[] {
 		const id = ++seq;
 		if (m.role === 'user' && typeof m.text === 'string') out.push({ id, role: 'user', text: m.text, steer: Boolean(m.steer), attachments: Array.isArray(m.attachments) ? m.attachments.map((a) => ({ kind: a.kind, name: String(a.name) })) : undefined });
 		else if (m.role === 'bot' && Array.isArray(m.items)) {
-			const items = m.items.filter((i) => i && (i.kind === 'text' || i.kind === 'step')).map((i): Item => (i.kind === 'step' ? { ...i, open: false, status: i.status === 'run' || i.status === 'wait' ? 'deny' : i.status } : i));
-			out.push({ id, role: 'bot', turnId: -id, items, busy: false, error: m.busy ? '已中断' : (m.error ?? null), canUndo: false, undone: Boolean(m.undone), continued: Boolean(m.continued) });
+			const items = m.items
+				.filter((i) => i && ['text', 'step', 'thinking', 'plan'].includes(i.kind))
+				.map((i): Item => (i.kind === 'step' ? { ...i, open: false, status: i.status === 'run' || i.status === 'wait' ? 'deny' : i.status } : i.kind === 'thinking' ? { ...i, end: i.end ?? i.start } : i));
+			out.push({ id, role: 'bot', turnId: -id, items, busy: false, error: m.busy ? '已中断' : (m.error ?? null), canUndo: false, undone: Boolean(m.undone), continued: Boolean(m.continued), ms: m.ms, changes: m.changes });
 		}
 	}
 	return out;
@@ -66,7 +88,7 @@ const mapStep = (items: Item[], callId: string, fn: (s: Step) => Step): Item[] =
 function reducer(state: Message[], action: Action): Message[] {
 	switch (action.type) {
 		case 'send':
-			return [...state, { id: ++seq, role: 'user', text: action.text, attachments: action.attachments }, { id: ++seq, role: 'bot', turnId: null, items: [], busy: true, error: null, canUndo: false, undone: false }];
+			return [...state, { id: ++seq, role: 'user', text: action.text, attachments: action.attachments }, { id: ++seq, role: 'bot', turnId: null, items: [], busy: true, error: null, canUndo: false, undone: false, startedAt: Date.now() }];
 		case 'fail':
 			return state.map((m) => (m.role === 'bot' && m.busy ? { ...m, busy: false, error: action.message } : m));
 		case 'reset':
@@ -79,6 +101,8 @@ function reducer(state: Message[], action: Action): Message[] {
 		case 'undoFailed':
 			// 撤销不了就收起按钮，并把原因显示在这条回复下面
 			return mapBot(state, action.turnId, (m) => ({ ...m, canUndo: false, error: action.message }));
+		case 'plan':
+			return mapBot(state, action.turnId, (m) => ({ ...m, items: m.items.map((i) => (i.kind === 'plan' && i.callId === action.callId ? { ...i, ...action.patch } : i)) }));
 		case 'toggle':
 			return mapBot(state, action.turnId, (m) => ({ ...m, items: mapStep(m.items, action.callId, (s) => ({ ...s, open: !s.open })) }));
 		case 'event': {
@@ -89,11 +113,11 @@ function reducer(state: Message[], action: Action): Message[] {
 				const next = state.map((m) => {
 					if (!bound && m.role === 'bot' && m.turnId === null && m.busy) {
 						bound = true;
-						return { ...m, turnId: e.turnId };
+						return { ...m, turnId: e.turnId, startedAt: Date.now() };
 					}
 					return m;
 				});
-				return bound ? next : [...state, { id: ++seq, role: 'bot', turnId: e.turnId, items: [], busy: true, error: null, canUndo: false, undone: false }];
+				return bound ? next : [...state, { id: ++seq, role: 'bot', turnId: e.turnId, items: [], busy: true, error: null, canUndo: false, undone: false, startedAt: Date.now() }];
 			}
 			if (e.type === 'steer') {
 				// 插话：前面的气泡收尾，插入用户这句话，后面的回复放进新气泡
@@ -105,31 +129,49 @@ function reducer(state: Message[], action: Action): Message[] {
 					{ ...prev, busy: false, continued: true },
 					...state.slice(i + 1),
 					{ id: ++seq, role: 'user', text: e.text, steer: true, attachments: e.attachments },
-					{ id: ++seq, role: 'bot', turnId: e.turnId, items: [], busy: true, error: null, canUndo: false, undone: false },
+					{ id: ++seq, role: 'bot', turnId: e.turnId, items: [], busy: true, error: null, canUndo: false, undone: false, startedAt: prev.startedAt },
 				];
 			}
 			if (e.type === 'done') {
 				const ended = mapBot(state, e.turnId, (m) => ({ ...m, busy: false }));
-				return mapLastBot(ended, e.turnId, (m) => ({ ...m, error: e.error, canUndo: e.canUndo }));
+				const now = Date.now();
+				// 没收到结束信号的思考、步骤（被中断）一并收尾
+				const closed = mapBot(ended, e.turnId, (m) => ({ ...m, items: m.items.map((i) => (i.kind === 'thinking' && !i.end ? { ...i, end: now } : i.kind === 'step' && !i.end ? { ...i, end: now } : i)) }));
+				return mapLastBot(closed, e.turnId, (m) => ({ ...m, error: e.error, canUndo: e.canUndo, ms: e.ms, changes: e.changes }));
+			}
+			if (e.type === 'thinking_start' || e.type === 'thinking') {
+				return mapLastBot(state, e.turnId, (m) => {
+					const last = m.items[m.items.length - 1];
+					if (last?.kind === 'thinking' && !last.end) return e.type === 'thinking' ? { ...m, items: [...m.items.slice(0, -1), { ...last, text: last.text + e.delta }] } : m;
+					return { ...m, items: [...m.items, { kind: 'thinking', text: e.type === 'thinking' ? e.delta : '', start: Date.now() }] };
+				});
+			}
+			if (e.type === 'thinking_end') {
+				return mapLastBot(state, e.turnId, (m) => ({ ...m, items: m.items.map((i) => (i.kind === 'thinking' && !i.end ? { ...i, end: Date.now() } : i)) }));
+			}
+			if (e.type === 'plan') {
+				return mapLastBot(state, e.turnId, (m) => ({ ...m, items: [...m.items, { kind: 'plan', callId: e.callId, title: e.plan.title, note: e.plan.note, items: e.plan.items.map((i) => ({ ...i, on: true })) }] }));
 			}
 			if (e.type === 'text') {
 				return mapLastBot(state, e.turnId, (m) => {
+					// 正文开始输出，说明思考已经结束（pi 的思考结束信号有时在正文之后才到）
+					if (m.items.some((i) => i.kind === 'thinking' && !i.end)) m = { ...m, items: m.items.map((i) => (i.kind === 'thinking' && !i.end ? { ...i, end: Date.now() } : i)) };
 					const last = m.items[m.items.length - 1];
 					if (last && last.kind === 'text') return { ...m, items: [...m.items.slice(0, -1), { kind: 'text', text: last.text + e.delta }] };
 					return { ...m, items: [...m.items, { kind: 'text', text: e.delta }] };
 				});
 			}
 			if (e.type === 'tool_start') {
-				return mapLastBot(state, e.turnId, (m) => ({ ...m, items: [...m.items, { kind: 'step', callId: e.callId, tool: e.tool, label: e.label, args: e.args, status: 'run', result: '', question: '', open: false }] }));
+				return mapLastBot(state, e.turnId, (m) => ({ ...m, items: [...m.items, { kind: 'step', callId: e.callId, tool: e.tool, label: e.label, args: e.args, status: 'run', result: '', question: '', open: false, start: Date.now() }] }));
 			}
 			return mapBot(state, e.turnId, (m) => {
 				switch (e.type) {
 					case 'confirm':
-						return { ...m, items: mapStep(m.items, e.callId, (s) => ({ ...s, status: 'wait', question: e.question, allowAlways: e.allowAlways !== false })) };
+						return { ...m, items: mapStep(m.items, e.callId, (s) => ({ ...s, status: 'wait', question: e.question, allowAlways: e.allowAlways !== false, preview: e.preview || '' })) };
 					case 'confirm_done':
 						return { ...m, items: mapStep(m.items, e.callId, (s) => ({ ...s, status: e.allow ? 'run' : 'deny' })) };
 					case 'tool_end':
-						return { ...m, items: mapStep(m.items, e.callId, (s) => ({ ...s, status: e.denied ? 'deny' : e.isError ? 'err' : 'ok', result: e.result })) };
+						return { ...m, items: mapStep(m.items, e.callId, (s) => ({ ...s, status: e.denied ? 'deny' : e.isError ? 'err' : 'ok', result: e.result, end: Date.now() })) };
 					default:
 						return m;
 				}

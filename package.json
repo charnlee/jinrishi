@@ -1,7 +1,7 @@
 {
   "name": "jinrishi",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "轻量待办桌面应用：每日待办、AI 日报与周报、可操控应用的对话侧边栏",
   "type": "module",
   "main": "electron/main.js",

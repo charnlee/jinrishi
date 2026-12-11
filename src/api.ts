@@ -137,15 +137,30 @@ export interface ReportEvent {
 	updatedAt?: string;
 	message?: string;
 }
+export interface PlanItem {
+	text: string;
+	date: string;
+	tag: string;
+}
+/** 一轮对话结束时汇总的改动 */
+export interface TurnChanges {
+	todos: { date: string; kind: 'added' | 'completed' | 'reopened' | 'updated' | 'deleted'; text: string }[];
+	reports: { type: ReportType; date: string }[];
+	settings: string[];
+	files: string[];
+}
 export type ChatEvent =
-	| { turnId: number; type: 'start' }
+	| { turnId: number; type: 'start'; at: number }
+	| { turnId: number; type: 'thinking_start' | 'thinking_end'; at: number }
+	| { turnId: number; type: 'thinking'; delta: string }
+	| { turnId: number; type: 'plan'; callId: string; plan: { title: string; note: string; items: PlanItem[] } }
 	| { turnId: number; type: 'text'; delta: string }
 	| { turnId: number; type: 'tool_start'; callId: string; tool: string; label: string; args: unknown }
-	| { turnId: number; type: 'confirm'; callId: string; question: string; allowAlways?: boolean }
+	| { turnId: number; type: 'confirm'; callId: string; question: string; allowAlways?: boolean; preview?: string }
 	| { turnId: number; type: 'confirm_done'; callId: string; allow: boolean }
 	| { turnId: number; type: 'tool_end'; callId: string; isError: boolean; denied: boolean; result: string }
 	| { turnId: number; type: 'steer'; text: string; attachments: { kind: Attachment['kind']; name: string }[] }
-	| { turnId: number; type: 'done'; error: string | null; canUndo: boolean };
+	| { turnId: number; type: 'done'; error: string | null; canUndo: boolean; ms?: number; changes?: TurnChanges };
 export interface NavigateEvent {
 	view: Tab | 'settings';
 	date?: string;
@@ -185,6 +200,8 @@ export const api = {
 	abortReport: (type: ReportType, key: string): Promise<void> => bridge.invoke('report:abort', type, key),
 	/** 上一条还在处理时发出的消息是「插话」：返回 steered: true */
 	chatSend: (text: string, view: { date: string; tab: Tab }, attachments: Attachment[] = []): Promise<{ turnId: number; error: string | null; steered?: boolean }> => bridge.invoke('chat:send', text, view, attachments),
+	/** 计划卡片里勾选的事项加入待办，返回新加的位置（用来撤销） */
+	applyPlan: (items: PlanItem[]): Promise<{ date: string; id: number }[]> => bridge.invoke('plan:apply', items),
 	pickAttachments: (kind: 'image' | 'file'): Promise<{ attachments: Attachment[]; errors: string[] }> => bridge.invoke('chat:pickAttachments', kind),
 	listAccounts: (): Promise<Account[]> => bridge.invoke('account:list'),
 	login: (providerId: string): Promise<Account[]> => bridge.invoke('account:login', providerId),
@@ -211,7 +228,7 @@ export const api = {
 	pickDir: (): Promise<string | null> => bridge.invoke('dialog:pickDir'),
 	changeDataDir: (): Promise<{ changed: boolean; copied?: number; from?: string }> => bridge.invoke('data:changeDir'),
 	openDataDir: (): Promise<void> => bridge.invoke('shell:openDataDir'),
-	on: <T,>(channel: 'data:changed' | 'report:event' | 'chat:event' | 'app:navigate' | 'settings:changed' | 'login:event', listener: (payload: T) => void) => bridge.on(channel, listener),
+	on: <T,>(channel: 'data:changed' | 'report:event' | 'chat:event' | 'app:navigate' | 'settings:changed' | 'login:event' | 'app:openChat', listener: (payload: T) => void) => bridge.on(channel, listener),
 };
 
 /** Electron 的 IPC 会把错误包成 "Error invoking remote method 'x': Error: 原因"，这里只取原因。 */

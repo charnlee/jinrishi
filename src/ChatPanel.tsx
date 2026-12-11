@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { toast } from 'sonner';
 import { api, errorText, type Attachment, type PromptTemplate, type Tab } from './api';
 import type { ChatDispatch, Message, ShownAttachment, Step } from './chat';
-import { Markdown } from './Markdown';
-import { IconAdd, IconAlert, IconArrowUp, IconCheck, IconChevron, IconClose, IconCross, IconImage, IconPaperclip, IconPlus, IconStop } from './icons';
+import { BotMessage, type Navigate } from './ChatParts';
+import { IconAdd, IconArrowUp, IconChevron, IconClose, IconCross, IconImage, IconPaperclip, IconPlus, IconStop } from './icons';
 
 type Draft = Attachment & { preview?: string };
 const MAX_ATTACHMENTS = 10;
@@ -52,117 +52,8 @@ const clampWidth = (w: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WI
 
 const SUGGESTIONS = ['今天还剩什么没做？', '总结今天，生成日报', '生成本周周报', '切换到深色主题'];
 
-function StepView({ step, turnId, dispatch }: { step: Step; turnId: number; dispatch: ChatDispatch }) {
-	const args = JSON.stringify(step.args ?? {}, null, 1).replace(/\n\s*/g, ' ');
-	return (
-		<div className={`step ${step.status}`}>
-			<button className="step-head" aria-expanded={step.open} aria-label={`${step.label}，展开或收起调用详情`} onClick={() => dispatch({ type: 'toggle', turnId, callId: step.callId })}>
-				<span className={`step-icon ${step.status}`}>
-					{step.status === 'run' && <span className="spin" />}
-					{step.status === 'ok' && <IconCheck size={12} />}
-					{step.status === 'wait' && <i />}
-					{step.status === 'deny' && <IconCross />}
-					{step.status === 'err' && <IconAlert />}
-				</span>
-				<span className="grow step-label">{step.status === 'err' ? `${step.label}失败` : step.label}</span>
-				<span className="step-tool">{step.tool}</span>
-				<span className="step-chevron">
-					<IconChevron />
-				</span>
-			</button>
-			{step.status === 'wait' && (
-				<div className="step-ask">
-					{/* 问题第一行是说明，后面（如果有）是要执行的命令，用等宽字体原样显示 */}
-					<span>{step.question.split('\n')[0]}</span>
-					{step.question.includes('\n') && <pre className="step-cmd">{step.question.slice(step.question.indexOf('\n') + 1)}</pre>}
-					<div>
-						<button className="btn primary" onClick={() => api.chatConfirm(step.callId, { allow: true })}>
-							允许
-						</button>
-						<button className="btn" onClick={() => api.chatConfirm(step.callId, { allow: false })}>
-							拒绝
-						</button>
-						{step.allowAlways !== false && (
-							<button className="btn" onClick={() => api.chatConfirm(step.callId, { allow: true, always: true })}>
-								本次对话都允许
-							</button>
-						)}
-					</div>
-				</div>
-			)}
-			{(step.open || step.status === 'err') && (
-				<div className="step-body selectable">
-					<div className="muted">参数</div>
-					<div className="pre">{args}</div>
-					{step.result && (
-						<>
-							<div className="muted">结果</div>
-							<div className="pre">{step.result}</div>
-						</>
-					)}
-				</div>
-			)}
-		</div>
-	);
-}
-
-function BotMessage({ message, showTrace, dispatch, onOpenSettings }: { message: Extract<Message, { role: 'bot' }>; showTrace: boolean; dispatch: ChatDispatch; onOpenSettings: () => void }) {
-	const steps = message.items.filter((i): i is Step => i.kind === 'step');
-	const running = steps.some((s) => s.status === 'run' || s.status === 'wait');
-	const lastItem = message.items[message.items.length - 1];
-	const streaming = lastItem?.kind === 'text' && lastItem.text.trim() !== '';
-	const undo = async () => {
-		if (message.turnId === null) return;
-		try {
-			await api.chatUndo(message.turnId);
-			dispatch({ type: 'undone', turnId: message.turnId });
-		} catch (e) {
-			dispatch({ type: 'undoFailed', turnId: message.turnId, message: errorText(e) });
-		}
-	};
-	return (
-		<div className="msg-bot">
-			{message.items.map((item, i) => {
-				if (item.kind === 'text') {
-					const last = i === message.items.length - 1;
-					return item.text.trim() && <Markdown key={i} text={item.text.trim()} className={message.busy && last ? 'streaming' : ''} />;
-				}
-				return showTrace || item.status === 'wait' || item.status === 'err' ? <StepView key={item.callId} step={item} turnId={message.turnId ?? -1} dispatch={dispatch} /> : null;
-			})}
-			{message.busy && !running && !streaming && (
-				<div className="busy">
-					<span className="spin" />
-					<span>正在思考…</span>
-				</div>
-			)}
-			{message.error && (
-				<div className="notice err selectable">
-					{message.error}{' '}
-					{message.error !== '已停止' && message.error !== '已中断' && !message.error.includes('撤销') && (
-						<button className="link" onClick={onOpenSettings}>
-							检查模型设置
-						</button>
-					)}
-				</div>
-			)}
-			{!message.busy && !message.continued && steps.length > 0 && (
-				<div className="msg-meta">
-					<span>
-						{steps.length} 次工具调用{message.undone ? ' · 已撤销' : ''}
-					</span>
-					{message.canUndo && (
-						<button className="link" onClick={undo}>
-							撤销更改
-						</button>
-					)}
-				</div>
-			)}
-		</div>
-	);
-}
-
-export function ChatPanel(props: { open: boolean; messages: Message[]; busy: boolean; dispatch: ChatDispatch; view: { date: string; tab: Tab }; showTrace: boolean; hasModel: boolean; modelName: string; modelImages: boolean; prompts: PromptTemplate[]; onClose: () => void; onOpenSettings: () => void }) {
-	const { open, messages, busy, dispatch, view, showTrace, hasModel, modelName, modelImages, prompts, onClose, onOpenSettings } = props;
+export function ChatPanel(props: { open: boolean; messages: Message[]; busy: boolean; dispatch: ChatDispatch; view: { date: string; tab: Tab }; showTrace: boolean; hasModel: boolean; modelName: string; modelImages: boolean; prompts: PromptTemplate[]; onClose: () => void; onOpenSettings: () => void; onNavigate: Navigate }) {
+	const { open, messages, busy, dispatch, view, showTrace, hasModel, modelName, modelImages, prompts, onClose, onOpenSettings, onNavigate } = props;
 	const [draft, setDraft] = useState('');
 	const [files, setFiles] = useState<Draft[]>([]);
 	const [menu, setMenu] = useState(false); // 「+」菜单（鼠标移上去或点击打开）
@@ -248,6 +139,40 @@ export function ChatPanel(props: { open: boolean; messages: Message[]; busy: boo
 		el.style.height = 'auto';
 		el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
 	}, [draft]);
+
+	// 正在等用户确认的那一步（只看最后一条回复）
+	const lastBot = [...messages].reverse().find((m) => m.role === 'bot');
+	const waiting = lastBot?.role === 'bot' && lastBot.busy ? lastBot.items.find((i): i is Step => i.kind === 'step' && i.status === 'wait') : undefined;
+	// 回车允许、Esc 拒绝：输入框里正在打字时不抢回车
+	useEffect(() => {
+		if (!open || !waiting) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return;
+			// 只在「没有聚焦任何控件」或「助手输入框是空的」时接管按键：
+			// 在别处（报告编辑器、设置里的输入框、按钮）按回车不能被当成「允许」，尤其是执行命令
+			const target = e.target as HTMLElement | null;
+			const free = !target || target === document.body || (target === input.current && !draft.trim() && !slashList.length);
+			if (!free) return;
+			if (e.key === 'Enter' && !e.shiftKey) {
+				e.preventDefault();
+				api.chatConfirm(waiting.callId, { allow: true });
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				api.chatConfirm(waiting.callId, { allow: false });
+			}
+		};
+		window.addEventListener('keydown', onKey, true);
+		return () => window.removeEventListener('keydown', onKey, true);
+	}, [open, waiting, draft, slashList.length]);
+	// 重试 / 重新回答：重发这条回复前面那句用户的话（带附件的消息附件没保存，不提供）
+	const retryFor = (index: number) => {
+		if (busy) return undefined;
+		const later = messages.slice(index + 1).some((m) => m.role === 'bot');
+		if (later) return undefined;
+		const user = [...messages.slice(0, index)].reverse().find((m) => m.role === 'user');
+		if (!user || user.role !== 'user' || user.steer || user.attachments?.length || !user.text) return undefined;
+		return () => send(user.text);
+	};
 
 	const send = async (text: string) => {
 		const clean = text.trim();
@@ -362,11 +287,18 @@ export function ChatPanel(props: { open: boolean; messages: Message[]; busy: boo
 								{m.text}
 							</div>
 						) : (
-							<BotMessage key={m.id} message={m} showTrace={showTrace} dispatch={dispatch} onOpenSettings={onOpenSettings} />
+							<BotMessage key={m.id} message={m} showTrace={showTrace} dispatch={dispatch} onOpenSettings={onOpenSettings} onNavigate={onNavigate} onRetry={retryFor(messages.indexOf(m))} />
 						),
 					)}
 				</div>
 				<div className="chat-foot">
+					{waiting && (
+						<button className="confirm-banner" onClick={() => document.querySelector(`[data-step="${CSS.escape(waiting.callId)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+							<i />
+							助手在等你确认：{waiting.question.split('\n')[0]}
+							<span className="muted">回车允许 · Esc 拒绝</span>
+						</button>
+					)}
 					{slashList.length > 0 && (
 						<div className="slash-menu" role="listbox" aria-label="斜杠命令">
 							{slashList.map((p, i) => (

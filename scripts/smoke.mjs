@@ -233,6 +233,12 @@ try {
 		await useTool('write', { path: 'plan.md', content: '计划\n第二行' });
 		assert.equal(fs.readFileSync(path.join(work, 'plan.md'), 'utf8'), '计划\n第二行');
 		assert.ok(events.some((e) => e.type === 'confirm' && /新建文件 .*plan\.md.*2 行/.test(e.question)));
+		assert.equal(events.find((e) => e.type === 'confirm').preview, '+ 计划\n+ 第二行');
+		assert.deepEqual(events.find((e) => e.type === 'done').changes.files.map((f) => path.basename(f)), ['plan.md']);
+		// 改动很多时预览会截断，并写明还有多少行没显示
+		answerNext(false);
+		await useTool('edit', { path: 'plan.md', edits: [{ oldText: '计划', newText: Array.from({ length: 300 }, (_, i) => `第 ${i} 行`).join('\n') }] });
+		assert.match(events.find((e) => e.type === 'confirm').preview, /还有 \d+ 行改动没有显示/);
 		const dayFile = path.relative(work, store.dayFile(today()));
 		assert.match((await useTool('write', { path: store.dayFile(today()), content: '{}' })).result, /数据目录/);
 		assert.ok(dayFile);
@@ -254,6 +260,46 @@ try {
 		assert.equal(names().some((n) => ['read', 'write', 'edit', 'bash', 'powershell', 'grep'].includes(n)), false);
 		settings.update({ perms: { fileRead: 'auto', fileWrite: 'ask', shell: 'ask' }, workDirs: [] });
 		step('文件与命令工具可以在设置里禁用');
+	}
+
+	// ---- 对话过程：思考、耗时与改动汇总、计划卡片、确认预览 ----
+	{
+		const permsBefore = settings.get().perms;
+		settings.update({ perms: { todoWrite: 'auto', settings: 'auto' } });
+		events.length = 0;
+		await agent.chatSend('THINK 今天先做什么', { date: today(), tab: 'todo' });
+		const types = events.filter((e) => e.channel === 'chat:event').map((e) => e.type);
+		assert.ok(types.includes('thinking_start') && types.includes('thinking_end'), types.join());
+		assert.equal(events.filter((e) => e.type === 'thinking').map((e) => e.delta).join(''), '先看看今天有哪些待办，再按轻重缓急排个序。');
+		assert.ok(types.indexOf('thinking_start') < types.indexOf('text'));
+		step('思考过程：推送思考内容，先于正文开始');
+
+		events.length = 0;
+		const before = store.getDay(today()).todos.length;
+		await agent.chatSend('加一条：周五前提交报销单', { date: today(), tab: 'todo' });
+		const done = events.find((e) => e.type === 'done');
+		assert.ok(done.ms >= 0 && typeof done.ms === 'number');
+		assert.deepEqual(done.changes.todos.map((t) => [t.kind, t.text, t.date]), [['added', '周五前提交报销单', today()]]);
+		assert.equal(store.getDay(today()).todos.length, before + 1);
+		events.length = 0;
+		await agent.chatSend('切到深色主题', { date: today(), tab: 'todo' });
+		assert.deepEqual(events.find((e) => e.type === 'done').changes.settings, ['theme']);
+		settings.update({ theme: 'light' });
+		step('每轮结束给出用时和改动汇总（新增待办、改了设置）');
+
+		events.length = 0;
+		await agent.chatSend('帮我把上线拆一下', { date: today(), tab: 'todo' });
+		const plan = events.find((e) => e.type === 'plan');
+		assert.ok(plan, events.map((e) => e.type).join());
+		assert.equal(plan.plan.items.length, 3);
+		assert.equal(plan.plan.items[0].date, addDays(today(), 1));
+		assert.equal(events.find((e) => e.type === 'done').changes.todos.length, 0); // 计划卡片本身不改数据
+		events.length = 0;
+		await agent.chatSend('坏日期的计划', { date: today(), tab: 'todo' });
+		assert.equal(events.some((e) => e.type === 'plan'), false);
+		assert.match(events.find((e) => e.type === 'tool_end').result, /日期不对.*下周一/);
+		step('计划卡片：模型给出跨天计划，用户确认前不改数据；日期不对时报回给模型');
+		settings.update({ perms: permsBefore });
 	}
 
 	// ---- 附件、斜杠命令、插话、MCP、账号登录 ----
@@ -296,7 +342,7 @@ try {
 		assert.match(userText(lastUser()), /晨会发言[\s\S]*重点说导出功能/);
 		assert.doesNotMatch(userText(lastUser()), /\$ARGUMENTS/);
 		r = await agent.chatSend('/拆任务 上线订单导出', { date: today(), tab: 'todo' });
-		assert.match(userText(lastUser()), /拆成几个[\s\S]*上线订单导出[\s\S]*先列方案/);
+		assert.match(userText(lastUser()), /拆成几个[\s\S]*上线订单导出[\s\S]*计划卡片/);
 		await agent.chatSend('/不存在的指令', { date: today(), tab: 'todo' });
 		assert.match(userText(lastUser()), /\/不存在的指令$/);
 		settings.update({ prompts: [{ name: 'a b', body: 'x' }, { name: '/周报', description: '', body: '写周报 $ARGUMENTS' }, { name: '周报', body: '重复' }] });
@@ -327,6 +373,7 @@ try {
 		// MCP：接入一个本地服务器，工具出现在对话里，调用前询问
 		agent.saveMcp({ name: 'demo', command: process.execPath, args: [path.resolve('scripts/fake-mcp.mjs')] });
 		assert.throws(() => agent.saveMcp({ name: 'bad name', command: 'x' }), /名称只能用/);
+		assert.throws(() => agent.saveMcp({ name: 'my__cal', command: 'x' }), /不能连续两个/);
 		assert.throws(() => agent.saveMcp({ name: 'demo', command: 'other' }), /已经有叫「demo」/);
 		assert.equal(agent.listMcp()[0].command, process.execPath);
 		assert.throws(() => agent.saveMcp({ name: 'x', url: 'ftp://a' }), /http/);

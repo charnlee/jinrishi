@@ -103,14 +103,14 @@ function scrubListing(result, guard, base) {
  * @param {(callId: string, group: string, question: string) => Promise<boolean>} o.confirm
  * @param {Record<string, string>} o.perms
  */
-export function buildFileTools({ guard, confirm, perms }) {
+export function buildFileTools({ guard, confirm, perms, onWrite = () => {} }) {
 	const cwd = guard.cwd();
 	const DENIED = { content: [{ type: 'text', text: '用户拒绝了这次操作，没有执行。' }], details: {} };
 	const env = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !SECRET_ENV.test(k) && !k.startsWith('JINRISHI_')));
 	const shellOptions = { exposeSessionEnvironment: false, spawnHook: (ctx) => ({ ...ctx, cwd, env: env() }) };
 
 	/** 把 pi 的工具定义包一层：改中文名、检查路径、按权限询问。 */
-	const wrap = (group, def, { label, paths, ask, after }) => ({
+	const wrap = (group, def, { label, paths, ask, preview, after }) => ({
 		group,
 		def: {
 			...def,
@@ -119,10 +119,11 @@ export function buildFileTools({ guard, confirm, perms }) {
 			async execute(callId, params, signal, onUpdate, ctx) {
 				const checked = paths(params);
 				if (group !== 'fileRead') {
-					const ok = await confirm(callId, group, ask(params, checked));
+					const ok = await confirm(callId, group, ask(params, checked), preview ? preview(params) : '');
 					if (!ok) return DENIED;
 				}
 				const result = await def.execute(callId, params, signal, onUpdate, { ...ctx, cwd });
+				if (group === 'fileWrite') onWrite(checked[0]);
 				return after ? after(result, params, checked) : result;
 			},
 		},
@@ -148,11 +149,31 @@ export function buildFileTools({ guard, confirm, perms }) {
 			label: '修改文件',
 			paths: one(true),
 			ask: (p, [abs]) => `要修改文件 ${guard.display(abs)} 吗？（${(p.edits || []).length || 1} 处替换）`,
+			// 确认框里给出改动对比：- 原文 / + 新文
+			preview: (p) => {
+				const all = (p.edits || [])
+					.map((e) => [...String(e.oldText ?? '').split('\n').map((l) => `- ${l}`), ...String(e.newText ?? '').split('\n').map((l) => `+ ${l}`)].join('\n'))
+					.join('\n···\n')
+					.split('\n');
+				// 太长时截断，但要写明还有多少没显示，避免用户以为看到的就是全部改动
+				let size = 0;
+				const shown = [];
+				for (const l of all) {
+					if (size + l.length > 5000 || shown.length >= 120) break;
+					shown.push(l);
+					size += l.length + 1;
+				}
+				return shown.join('\n') + (shown.length < all.length ? `\n…（还有 ${all.length - shown.length} 行改动没有显示，可以拒绝后让助手分几次修改）` : '');
+			},
 		}),
 		wrap('fileWrite', createWriteToolDefinition(cwd), {
 			label: '写入文件',
 			paths: one(true),
 			ask: (p, [abs]) => `要${fs.existsSync(abs) ? '覆盖' : '新建'}文件 ${guard.display(abs)} 吗？（${lines(p.content)} 行）`,
+			preview: (p) => {
+				const all = String(p.content ?? '').split('\n');
+				return all.slice(0, 40).map((l) => `+ ${l}`).join('\n') + (all.length > 40 ? `\n…（还有 ${all.length - 40} 行）` : '');
+			},
 		}),
 		wrap('shell', shell, {
 			label: '执行命令',

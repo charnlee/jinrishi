@@ -79,6 +79,7 @@ export function App() {
 		const offs = [
 			api.on<Settings>('settings:changed', (next) => transition(() => setSettings(next))),
 			api.on<ReportEvent>('report:event', (e) => e.phase === 'done' && api.listReports().then(setReports)),
+			api.on('app:openChat', () => setChatOpen(true)),
 			api.on<NavigateEvent>('app:navigate', (e) => {
 				transition(() => {
 					if (e.view === 'settings') return setView('settings');
@@ -257,6 +258,14 @@ export function App() {
 				prompts={settings.prompts || []}
 				onClose={() => setChatOpen(false)}
 				onOpenSettings={openSettings}
+				onNavigate={(v, d) =>
+					transition(() => {
+						if (v === 'settings') return setView('settings');
+						setView('main');
+						setTab(v);
+						if (d) setDate(d);
+					})
+				}
 			/>
 			{/* 底部提示条：删除后可撤销等。样式用 .toast 系列类名，跟随主题 */}
 			<Toaster position="bottom-center" theme={settings.theme} offset={20} gap={8} visibleToasts={3} toastOptions={{ unstyled: true, classNames: { toast: 'toast', title: 'toast-title', actionButton: 'toast-action', error: 'toast-error' } }} />

@@ -1,5 +1,5 @@
 // Electron 主进程：窗口、全局快捷键，以及界面与数据层 / AI 内核之间的 IPC。
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, Notification, safeStorage, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from './agent.js';
@@ -33,6 +33,21 @@ let agent;
 const openExternal = (url) => {
 	if (/^https?:\/\//i.test(String(url || ''))) shell.openExternal(url);
 };
+/** 用户不在看窗口时：助手等确认、或者一轮跑了比较久才结束，发一条系统通知，点一下回到窗口 */
+function notifyChat(e) {
+	if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isFocused() || !Notification.isSupported()) return;
+	let body = '';
+	if (e.type === 'confirm') body = `助手在等你确认：${String(e.question).split('\n')[0]}`;
+	else if (e.type === 'done' && e.ms > 10000 && e.error !== '已停止' && e.error !== '已中断') body = e.error ? `出错了：${e.error}` : e.reply || '助手处理好了';
+	if (!body) return;
+	const n = new Notification({ title: '今日事', body: body.slice(0, 120), silent: e.type === 'done' });
+	n.on('click', () => {
+		mainWindow.show();
+		mainWindow.focus();
+		mainWindow.webContents.send('app:openChat', {});
+	});
+	n.show();
+}
 const broadcast = (channel, payload) => {
 	for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(channel, payload);
 };
@@ -222,6 +237,20 @@ function registerIpc() {
 		}
 		return { attachments, errors };
 	});
+	// 计划卡片：用户勾选后批量加入待办，返回新加的 { date, id }，界面可以据此撤销
+	handle('plan:apply', (items) => {
+		const added = [];
+		const dates = new Set();
+		for (const item of (Array.isArray(items) ? items : []).slice(0, 30)) {
+			const text = String(item?.text || '').trim();
+			if (!text || !isDate(item.date)) continue;
+			const todo = store.addTodo(item.date, { text, tag: String(item.tag || '').trim() });
+			added.push({ date: item.date, id: todo.id });
+			dates.add(item.date);
+		}
+		for (const date of dates) broadcast('data:changed', { date });
+		return added;
+	});
 	// 订阅账号登录
 	handle('account:list', () => agent.listAccounts());
 	handle('account:login', (providerId) => agent.login(String(providerId)));
@@ -324,6 +353,7 @@ else {
 				// 登录页面、MCP 授权页面用系统浏览器打开（只放行 http / https）
 				if (channel === 'app:openUrl') return openExternal(payload.url);
 				if (channel === 'login:event' && (payload.type === 'auth_url' || payload.type === 'device_code')) openExternal(payload.url);
+				if (channel === 'chat:event') notifyChat(payload);
 				broadcast(channel, payload);
 			},
 		});

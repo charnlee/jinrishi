@@ -46,7 +46,8 @@ export class EncryptedAuthBackend {
 	}
 }
 
-const NAME_RE = /^[A-Za-z0-9_-]{1,40}$/;
+// 不能含连续两个下划线：工具全名是 mcp__服务名__工具名，按 __ 拆分
+const NAME_RE = /^(?!.*__)[A-Za-z0-9_-]{1,40}$/;
 
 /** 读服务器列表：[{ name, enabled, command, args, env, url, headers }] */
 export function readMcpServers(file) {
@@ -61,7 +62,7 @@ export function readMcpServers(file) {
 /** 校验并整理一个服务器配置；返回写进 mcp.json 的形状 */
 export function normalizeMcpServer(input) {
 	const name = String(input?.name || '').trim();
-	if (!NAME_RE.test(name)) throw new Error('名称只能用英文字母、数字、- 和 _，最多 40 个字符');
+	if (!NAME_RE.test(name)) throw new Error('名称只能用英文字母、数字、- 和 _（不能连续两个 _），最多 40 个字符');
 	const pairs = (obj) => Object.fromEntries(Object.entries(obj && typeof obj === 'object' ? obj : {}).filter(([k, v]) => k && typeof v === 'string').map(([k, v]) => [String(k).trim(), v]));
 	const url = String(input.url || '').trim();
 	const command = String(input.command || '').trim();

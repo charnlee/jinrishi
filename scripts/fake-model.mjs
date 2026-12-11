@@ -28,6 +28,15 @@ export async function startFakeModel() {
 					res.end();
 				}, 700);
 			}
+			// 测试思考过程：先推送几段 reasoning_content，再给正文
+			if (lastText.includes('THINK')) {
+				send({ role: 'assistant', reasoning_content: '先看看今天有哪些待办，' });
+				send({ reasoning_content: '再按轻重缓急排个序。' });
+				send({ content: '想好了：先做样式问题。' });
+				send({}, 'stop');
+				res.write('data: [DONE]\n\n');
+				return res.end();
+			}
 			if (last.role === 'tool') {
 				send({ role: 'assistant', content: '处理好了。' });
 				send({}, 'stop');
@@ -47,7 +56,12 @@ export async function startFakeModel() {
 				send({ content: reply.slice(40) });
 				send({}, 'stop');
 			} else if (lastText.includes('报销')) call('todo_add', { text: '周五前提交报销单', tag: '团队' });
-			else if (lastText.includes('删')) call('todo_delete', { id: 1 });
+			else if (lastText.includes('坏日期')) call('plan_propose', { title: 'x', items: [{ text: '某件事', date: '下周一' }] });
+			else if (lastText.includes('拆一下')) {
+				const d = new Date();
+				const day = (n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).toLocaleDateString('sv-SE');
+				call('plan_propose', { title: '订单导出上线拆解', note: '先联调再验收', items: [{ text: '联调导出接口', date: day(1), tag: '订单导出' }, { text: '修复验收问题', date: day(2), tag: '订单导出' }, { text: '上线并通知运营', date: day(3) }] });
+			} else if (lastText.includes('删')) call('todo_delete', { id: Number(lastText.match(/#(\d+)/)?.[1] || 1) });
 			else if (lastText.includes('深色')) call('settings_update', { theme: 'dark' });
 			else if (lastText.includes('日报')) call('report_generate', { type: 'daily' });
 			else {

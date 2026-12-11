@@ -26,6 +26,9 @@ const CHAT_SYSTEM = `你是待办桌面应用「今日事」里的助手，通�
 - 用户用描述指代某条待办时，先用 todo_list 找到它的编号，再操作；有多条都匹配且无法判断时，先问用户。
 - 日期一律用 YYYY-MM-DD。用户没说日期时，默认是界面当前正在查看的那一天。
 - 工具返回「用户拒绝」时，不要重试，简单说明没有执行即可。
+- 用户明确让你「加上」「加到某天」，或者给出了具体要加的事项时，直接用 todo_add，条数多也一样。
+- 从会议纪要、聊天记录、附件里摘待办时，只加用户本人负责的事项；写明是别人（比如「小王：…」）负责的，不加进用户的待办，在回复里提一句即可。
+- 只有用户要你规划、拆解、排期（比如「帮我拆一下」「安排一下这周」），由你来决定做哪些事、放在哪天时，才先用 todo_list 看相关日期已有的安排，再用 plan_propose 以计划卡片给出方案，由用户勾选、调整后自己加入；这种情况不要直接 todo_add。
 - 操作完成后用一两句话说明结果，不要复述工具的原始输出。回答用简体中文，不使用表情符号。`;
 
 const MCP_PROMPT = `
@@ -574,8 +577,8 @@ export class Agent {
 		// 用户把某类操作改回「每次询问」后必须重新被问到
 		this.alwaysAllow.clear();
 		const perms = this.settings.get().perms;
-		const confirm = (callId, group, question) => this.confirm(callId, group, question);
-		const tools = [...buildTools(this), ...buildFileTools({ guard: this.guard, perms, confirm })];
+		const confirm = (callId, group, question, preview) => this.confirm(callId, group, question, preview);
+		const tools = [...buildTools(this), ...buildFileTools({ guard: this.guard, perms, confirm, onWrite: (abs) => this.noteChange('file', this.guard.display(abs)) })];
 		const useMcp = perms.mcp !== 'off' && readMcpServers(this.mcp.file).some((s) => s.enabled);
 		const session = await this.openSession({
 			modelRef: this.settings.get().chatModel,
@@ -596,9 +599,16 @@ export class Agent {
 		session.subscribe((event) => {
 			const turnId = this.turn?.id;
 			if (!turnId) return;
-			if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-				this.turn.reply += event.assistantMessageEvent.delta;
-				this.emit('chat:event', { turnId, type: 'text', delta: event.assistantMessageEvent.delta });
+			const ae = event.type === 'message_update' ? event.assistantMessageEvent : null;
+			if (ae?.type === 'text_delta') {
+				this.turn.reply += ae.delta;
+				this.emit('chat:event', { turnId, type: 'text', delta: ae.delta });
+			} else if (ae?.type === 'thinking_start') {
+				this.emit('chat:event', { turnId, type: 'thinking_start', at: Date.now() });
+			} else if (ae?.type === 'thinking_delta') {
+				this.emit('chat:event', { turnId, type: 'thinking', delta: ae.delta });
+			} else if (ae?.type === 'thinking_end') {
+				this.emit('chat:event', { turnId, type: 'thinking_end', at: Date.now() });
 			} else if (event.type === 'tool_execution_start') {
 				this.emit('chat:event', { turnId, type: 'tool_start', callId: event.toolCallId, tool: event.toolName, label: labels.get(event.toolName) || (event.toolName.startsWith('mcp__') ? mcpLabel(event.toolName) : event.toolName), args: event.args });
 			} else if (event.type === 'tool_execution_end') {
@@ -610,13 +620,15 @@ export class Agent {
 		return session;
 	}
 	/** 工具执行前的确认。返回 true 表示可以执行。 */
-	async confirm(callId, group, question) {
+	async confirm(callId, group, question, preview = '') {
 		const perm = this.settings.get().perms[group] || 'auto';
 		if (perm === 'auto' || this.alwaysAllow.has(group)) return true;
 		const turnId = this.turn?.id;
 		// 执行命令不提供「本次对话都允许」：命令能做的事没法预先限定，每条都要看过再放行
 		const allowAlways = group !== 'shell';
-		this.emit('chat:event', { turnId, type: 'confirm', callId, question, allowAlways });
+		const full = String(preview || '');
+		const shownPreview = full.length > 6000 ? `${full.slice(0, 6000)}\n…（内容太长，后面没有显示）` : full;
+		this.emit('chat:event', { turnId, type: 'confirm', callId, question, allowAlways, preview: shownPreview });
 		const answer = await new Promise((resolve) => this.pendingConfirm.set(callId, resolve));
 		this.pendingConfirm.delete(callId);
 		if (answer.allow && answer.always && allowAlways) this.alwaysAllow.add(group);
@@ -631,6 +643,40 @@ export class Agent {
 	touchDay(date) {
 		this.store.getDay(date);
 		if (this.turn && !this.turn.snapshots.has(date)) this.turn.snapshots.set(date, this.store.snapshotDay(date));
+	}
+	/** 记下这一轮做过的非待办改动（报告、设置、文件），结束时汇总给界面 */
+	noteChange(kind, value) {
+		if (!this.turn) return;
+		const list = this.turn.notes[kind] || (this.turn.notes[kind] = []);
+		const key = JSON.stringify(value);
+		if (!list.some((v) => JSON.stringify(v) === key)) list.push(value);
+	}
+	/** 对比这一轮前后每天的待办，得出新增、完成、修改、删除了哪些 */
+	turnChanges(turn) {
+		const parse = (text) => {
+			try {
+				return JSON.parse(text).todos || [];
+			} catch {
+				return [];
+			}
+		};
+		const todos = [];
+		for (const [date, beforeText] of turn.snapshots) {
+			const before = new Map(parse(beforeText).map((t) => [t.id, t]));
+			const after = parse(this.store.snapshotDay(date));
+			for (const t of after) {
+				const b = before.get(t.id);
+				if (!b) todos.push({ date, kind: 'added', text: t.text });
+				else {
+					if (!b.done && t.done) todos.push({ date, kind: 'completed', text: t.text });
+					else if (b.done && !t.done) todos.push({ date, kind: 'reopened', text: t.text });
+					if (b.text !== t.text || b.tag !== t.tag || b.note !== t.note) todos.push({ date, kind: 'updated', text: t.text });
+				}
+				before.delete(t.id);
+			}
+			for (const t of before.values()) todos.push({ date, kind: 'deleted', text: t.text });
+		}
+		return { todos, reports: turn.notes.report || [], settings: (turn.notes.settings || []).flat(), files: turn.notes.file || [] };
 	}
 	dataChanged(date) {
 		if (this.turn) this.turn.changed = true;
@@ -647,9 +693,9 @@ export class Agent {
 		if (!body.trim()) throw new Error('消息不能为空');
 		if (this.turn) return this.chatSteer(body, images, text, files);
 		if (view && isDate(view.date)) this.view = { date: view.date, tab: view.tab || 'todo' };
-		const turn = { id: ++this.turnSeq, snapshots: new Map(), changed: false, denied: new Set(), reply: '', steers: [] };
+		const turn = { id: ++this.turnSeq, snapshots: new Map(), changed: false, denied: new Set(), reply: '', steers: [], notes: {}, startedAt: Date.now() };
 		this.turn = turn;
-		this.emit('chat:event', { turnId: turn.id, type: 'start' });
+		this.emit('chat:event', { turnId: turn.id, type: 'start', at: turn.startedAt });
 		let error = null;
 		try {
 			const session = await this.ensureChat();
@@ -672,7 +718,7 @@ export class Agent {
 				this.undoLog.set(turn.id, { before: turn.snapshots, after });
 				if (this.undoLog.size > 30) this.undoLog.delete(this.undoLog.keys().next().value);
 			}
-			this.emit('chat:event', { turnId: turn.id, type: 'done', error, canUndo: turn.changed && turn.snapshots.size > 0 });
+			this.emit('chat:event', { turnId: turn.id, type: 'done', error, canUndo: turn.changed && turn.snapshots.size > 0, ms: Date.now() - turn.startedAt, changes: this.turnChanges(turn), reply: turn.reply.trim().slice(0, 200) });
 			// 只记下顺利完成的轮次：失败或中断的请求不能在下次被当成「已经做过」
 			if (!error && turn.reply.trim()) {
 				const names = files.map((f) => f.name);

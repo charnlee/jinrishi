@@ -180,7 +180,9 @@ try {
 			},
 		});
 		check('进行中可以插话', steered?.steered === true, JSON.stringify(steered));
-		check('插话后按新要求回答', r.reply.length < 400, `${r.reply.length} 字：${r.reply.slice(-80)}`);
+		// 插话到达前模型可能已经写完了逐条建议；只要求插话之后给出了一句话的总结
+		const tail = r.reply.split('\n').filter((l) => l.trim()).at(-1) || '';
+		check('插话后按新要求补上一句话总结', tail.length > 0 && tail.length < 200, `最后一段 ${tail.length} 字：${tail.slice(0, 80)}`);
 
 		agent.saveMcp({ name: 'demo', command: process.execPath, args: [path.resolve('scripts/fake-mcp.mjs')] });
 		r = await say('用 demo 服务的 echo 工具回显「你好今日事」，把结果告诉我', { allow: [true] });
@@ -189,8 +191,22 @@ try {
 		agent.deleteMcp('demo');
 	}
 
+	console.log('\n## 规划与过程展示');
+	{
+		const before = JSON.stringify([1, 2, 3, 4, 5].map((n) => todos(addDays(t, n))));
+		r = await say('/拆任务 下周上线订单导出功能');
+		const plan = events.find((e) => e.type === 'plan');
+		check('拆任务用计划卡片给出方案', Boolean(plan) && r.tools.includes('plan_propose'), plan ? `${plan.plan.items.length} 项：${plan.plan.items.map((i) => `${i.date.slice(5)} ${i.text}`).join('；')}` : r.tools.join(', '));
+		check('用户确认前没有直接加待办', !r.tools.includes('todo_add') && JSON.stringify([1, 2, 3, 4, 5].map((n) => todos(addDays(t, n)))) === before, r.tools.join(', '));
+		check('计划事项都排在今天或以后', Boolean(plan) && plan.plan.items.every((i) => i.date >= t));
+		const done = events.find((e) => e.type === 'done');
+		check('结束时给出用时', typeof done?.ms === 'number', `${Math.round((done?.ms || 0) / 1000)} 秒`);
+		const thinking = events.filter((e) => e.type === 'thinking').length;
+		console.log(`  （本轮收到 ${thinking} 段思考内容；模型不支持思考或思考强度为关闭时为 0）`);
+	}
+
 	console.log('\n## 对话：撤销');
-	r = await say('再加一条：周五下午整理桌面');
+	r = await say('今天再加一条：下午整理桌面');
 	const added = find('整理桌面');
 	if (r.turnId && added) agent.chatUndo(r.turnId);
 	check('撤销后那条不见了', Boolean(added) && !find('整理桌面'));

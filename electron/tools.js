@@ -34,7 +34,7 @@ export function buildTools(agent) {
 					const ok = await agent.confirm(callId, group, ask ? ask(params) : `允许执行「${def.label}」吗？`);
 					if (!ok) return text(DENIED);
 				}
-				return text(await run(params));
+				return text(await run(params, callId));
 			},
 		}),
 	});
@@ -143,6 +143,35 @@ export function buildTools(agent) {
 		}),
 		tool({
 			group: 'read',
+			name: 'plan_propose',
+			label: '整理计划',
+			description:
+				'把一组拟新增的待办（可以跨多天）做成计划卡片展示给用户。用户在卡片上勾选、调整日期后自己点「加入待办」，所以调用后不要再用 todo_add 添加这些事项。适合拆解任务、安排一周计划、从会议纪要里整理待办。',
+			parameters: Type.Object({
+				title: Type.String({ description: '计划标题，例如「订单导出上线拆解」' }),
+				items: Type.Array(
+					Type.Object({
+						text: Type.String({ description: '待办内容，具体、可执行' }),
+						date: Type.String({ description: '安排在哪天，YYYY-MM-DD' }),
+						tag: Type.Optional(Type.String({ description: '所属项目' })),
+					}),
+					{ description: '按执行顺序排列，最多 30 条' },
+				),
+				note: Type.Optional(Type.String({ description: '一句话说明安排思路（可选）' })),
+			}),
+			run(params, callId) {
+				const raw = (params.items || []).slice(0, 30).filter((i) => String(i?.text || '').trim());
+				if (!raw.length) throw new Error('计划里没有事项');
+				// 日期不对就报回给模型改，不要悄悄放到界面正在看的那天
+				const bad = raw.filter((i) => !isDate(i.date));
+				if (bad.length) throw new Error(`这些事项的日期不对，应为 YYYY-MM-DD：${bad.map((i) => `「${i.text}」→ ${i.date ?? '（没有日期）'}`).join('；')}`);
+				const items = raw.map((i) => ({ text: String(i.text).trim(), date: i.date, tag: String(i.tag || '').trim() }));
+				agent.emit('chat:event', { turnId: agent.turn?.id, type: 'plan', callId, plan: { title: String(params.title || '计划').trim(), note: String(params.note || '').trim(), items } });
+				return `已把 ${items.length} 条事项以计划卡片展示给用户，用户会勾选、调整后自己加入待办。不要再调用 todo_add 添加这些事项；简短说明安排思路即可，不要逐条复述。`;
+			},
+		}),
+		tool({
+			group: 'read',
 			name: 'report_read',
 			label: '读取报告',
 			description: '读取已保存的日报或周报全文。周报按所在周查找。',
@@ -168,6 +197,7 @@ export function buildTools(agent) {
 				const date = dateOf(params);
 				agent.emit('app:navigate', { view: params.type, date });
 				const saved = await agent.generateReport({ type: params.type, date, instructions: params.instructions || '' });
+				agent.noteChange('report', { type: params.type, date });
 				return `已生成并保存。全文如下：\n${saved.content}`;
 			},
 		}),
@@ -182,6 +212,7 @@ export function buildTools(agent) {
 				const date = dateOf(params);
 				const key = store.reportKey(params.type, date);
 				const saved = store.saveReport(params.type, key, params.content.trim());
+				agent.noteChange('report', { type: params.type, date });
 				agent.emit('report:event', { type: params.type, key, phase: 'done', content: saved.content, updatedAt: saved.updatedAt });
 				agent.emit('app:navigate', { view: params.type, date });
 				return '已保存。';
@@ -241,6 +272,7 @@ export function buildTools(agent) {
 				if (typeof params.showTrace === 'boolean') patch.showTrace = params.showTrace;
 				if (!Object.keys(patch).length) return '没有可修改的设置项。';
 				agent.emit('settings:changed', settings.update(patch));
+				agent.noteChange('settings', Object.keys(patch));
 				return `已更新设置：${JSON.stringify(patch)}`;
 			},
 		}),
