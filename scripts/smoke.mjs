@@ -303,6 +303,36 @@ try {
 	fs.rmSync(store.dayFile(s));
 	step('手动排序：挪动位置并跟随分组');
 
+	// 撤销删除：放回原位、保留编号；期间别的改动不受影响
+	{
+		const u = addDays(today(), 41);
+		const a = store.addTodo(u, { text: '甲', tag: '组' });
+		const b = store.addTodo(u, { text: '乙', tag: '组' });
+		const c = store.addTodo(u, { text: '丙' });
+		const texts = () => store.getDay(u).todos.map((t) => t.text).join('');
+		assert.equal(texts(), '丙乙甲');
+		const removed = store.removeTodo(u, b.id);
+		assert.equal(JSON.stringify(Object.keys(removed)).includes('removedAt'), false); // 不会被写进文件
+		store.updateTodo(u, c.id, { done: true }); // 删除之后又改了别的
+		store.restoreTodo(u, removed, removed.removedAt);
+		assert.equal(texts(), '丙乙甲');
+		assert.equal(store.getDay(u).todos.find((t) => t.text === '乙').id, b.id);
+		assert.equal(store.getDay(u).todos.find((t) => t.text === '丙').done, true);
+		assert.throws(() => store.restoreTodo(u, removed, removed.removedAt), /已经恢复过/);
+		// 撤销删除分组：分组回到原位，只把当时移出、现在仍未分组的待办放回去
+		store.addGroup(u, '后');
+		const groupsBefore = store.getDay(u).groups;
+		const info = store.removeGroup(u, '组');
+		assert.equal(store.getDay(u).groups.includes('组'), false);
+		store.updateTodo(u, a.id, { tag: '后' }); // 删除之后用户把「甲」挪去了别的组
+		store.restoreGroup(u, info);
+		assert.deepEqual(store.getDay(u).groups, groupsBefore);
+		assert.equal(store.getDay(u).todos.find((t) => t.id === b.id).tag, '组');
+		assert.equal(store.getDay(u).todos.find((t) => t.id === a.id).tag, '后');
+		fs.rmSync(store.dayFile(u));
+	}
+	step('撤销删除：放回原位，不覆盖之后的改动');
+
 	// 应用改名：旧数据目录整体迁到新目录，设置里的数据路径跟着改
 	const oldDir = path.join(root, 'Toduo');
 	const newDir = path.join(root, 'Jinrishi');

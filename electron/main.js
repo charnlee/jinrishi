@@ -115,6 +115,15 @@ const assertType = (type) => {
 function registerIpc() {
 	const handle = (channel, fn) => ipcMain.handle(channel, (_event, ...args) => fn(...args));
 	const changed = (date) => broadcast('data:changed', { date });
+	// 界面上的删除可以撤销：主进程记下怎么恢复，界面只拿到一个编号，不用把待办内容传回来
+	const undos = new Map();
+	let undoSeq = 0;
+	const remember = (date, restore) => {
+		const token = ++undoSeq;
+		undos.set(token, { date, restore });
+		if (undos.size > 30) undos.delete(undos.keys().next().value);
+		return token;
+	};
 
 	handle('state:init', () => ({ settings: settings.get(), today: today(), shortcutOk: !settings.get().quickAddShortcut || globalShortcut.isRegistered(settings.get().quickAddShortcut) }));
 
@@ -132,9 +141,9 @@ function registerIpc() {
 		return result;
 	});
 	handle('group:remove', (date, name) => {
-		store.removeGroup(assertDate(date), String(name));
+		const info = store.removeGroup(assertDate(date), String(name));
 		changed(date);
-		return true;
+		return { undo: remember(date, () => store.restoreGroup(date, info)) };
 	});
 	handle('todo:add', (date, input) => {
 		const todo = store.addTodo(assertDate(date), input);
@@ -152,8 +161,16 @@ function registerIpc() {
 		return todo;
 	});
 	handle('todo:remove', (date, id) => {
-		store.removeTodo(assertDate(date), id);
+		const todo = store.removeTodo(assertDate(date), id);
 		changed(date);
+		return { undo: remember(date, () => store.restoreTodo(date, todo, todo.removedAt)) };
+	});
+	handle('undo:apply', (token) => {
+		const entry = undos.get(Number(token));
+		if (!entry) throw new Error('这次操作已无法撤销');
+		undos.delete(Number(token));
+		entry.restore();
+		changed(entry.date);
 		return true;
 	});
 	handle('quick:add', (textInput) => {

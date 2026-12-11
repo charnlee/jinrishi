@@ -263,10 +263,28 @@ export class Store {
 		});
 	}
 	/** 删除分组：里面的待办保留，变成未分组。 */
+	/** 删除分组：里面的待办移到未分组。返回撤销所需的信息（分组原来的位置、被移出的待办）。 */
 	removeGroup(date, name) {
 		return this.mutate(date, (day) => {
-			day.groups = this.groupsOf(day).filter((g) => g !== name);
-			for (const t of day.todos) if (t.tag === name) t.tag = '';
+			const all = this.groupsOf(day);
+			const index = all.indexOf(name);
+			day.groups = all.filter((g) => g !== name);
+			const moved = [];
+			for (const t of day.todos)
+				if (t.tag === name) {
+					t.tag = '';
+					moved.push(t.id);
+				}
+			return { name, index, moved };
+		});
+	}
+	/** 撤销删除分组：放回原来的位置；只把那时移出、现在仍在未分组里的待办放回去，期间别的改动不受影响。 */
+	restoreGroup(date, { name, index, moved }) {
+		return this.mutate(date, (day) => {
+			const all = this.groupsOf(day);
+			if (!all.includes(name)) all.splice(Math.max(0, Math.min(index, all.length)), 0, name);
+			day.groups = all;
+			for (const t of day.todos) if (moved.includes(t.id) && !t.tag) t.tag = name;
 			return true;
 		});
 	}
@@ -312,7 +330,19 @@ export class Store {
 		return this.mutate(date, (day) => {
 			const index = day.todos.findIndex((t) => t.id === id);
 			if (index < 0) throw new Error(`${date} 没有编号为 ${id} 的待办`);
-			return day.todos.splice(index, 1)[0];
+			const [todo] = day.todos.splice(index, 1);
+			// 不可枚举：不会被写进文件，也不影响调用方原来对返回值的用法；撤销时用来放回原位
+			Object.defineProperty(todo, 'removedAt', { value: index, enumerable: false });
+			return todo;
+		});
+	}
+	/** 撤销删除：按原编号放回原来的位置；分组已不存在时会随这条待办重新出现。 */
+	restoreTodo(date, todo, index) {
+		return this.mutate(date, (day) => {
+			if (day.todos.some((t) => t.id === todo.id)) throw new Error('这条待办已经恢复过了');
+			day.todos.splice(Math.max(0, Math.min(index, day.todos.length)), 0, { ...todo });
+			day.nextId = Math.max(day.nextId, todo.id + 1);
+			return todo;
 		});
 	}
 	/** 撤销用：原样读出与写回某天的文件内容。 */

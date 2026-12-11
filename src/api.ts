@@ -129,9 +129,11 @@ export const api = {
 	updateTodo: (date: string, id: number, patch: Partial<Pick<Todo, 'text' | 'tag' | 'note' | 'done'>>): Promise<Todo> => bridge.invoke('todo:update', date, id, patch),
 	addGroup: (date: string, name: string): Promise<string> => bridge.invoke('group:add', date, name),
 	renameGroup: (date: string, from: string, to: string): Promise<string> => bridge.invoke('group:rename', date, from, to),
-	removeGroup: (date: string, name: string): Promise<boolean> => bridge.invoke('group:remove', date, name),
+	removeGroup: (date: string, name: string): Promise<{ undo: number }> => bridge.invoke('group:remove', date, name),
 	moveTodo: (date: string, id: number, targetId: number, after: boolean): Promise<Todo> => bridge.invoke('todo:move', date, id, targetId, after),
-	removeTodo: (date: string, id: number): Promise<boolean> => bridge.invoke('todo:remove', date, id),
+	removeTodo: (date: string, id: number): Promise<{ undo: number }> => bridge.invoke('todo:remove', date, id),
+	/** 撤销界面上的一次删除（编号来自 removeTodo / removeGroup 的返回值） */
+	undo: (token: number): Promise<boolean> => bridge.invoke('undo:apply', token),
 	quickAdd: (text: string): Promise<Todo> => bridge.invoke('quick:add', text),
 	quickHide: (): Promise<void> => bridge.invoke('quick:hide'),
 	getReport: (type: ReportType, date: string): Promise<{ key: string; report: Report | null; generating: boolean; partial: string }> => bridge.invoke('report:get', type, date),

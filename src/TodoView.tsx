@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { DndContext, DragOverlay, KeyboardSensor, MeasuringStrategy, PointerSensor, closestCenter, pointerWithin, rectIntersection, useDroppable, useSensor, useSensors, type Announcements, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent, type UniqueIdentifier } from '@dnd-kit/core';
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { toast } from 'sonner';
 import { api, clock, errorText, longDate, type Day, type Todo } from './api';
 import { IconCheck, IconChevron, IconPlus, IconTodo, IconTrash } from './icons';
 import { EASE, SPRING, collapse } from './motion';
@@ -16,6 +17,31 @@ export function parseInput(input: string, knownTag = '') {
 	return match ? { text: match[1], tag: match[2] } : { text: input.trim(), tag: '' };
 }
 const isEnter = (e: KeyboardEvent) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229;
+
+// 最近一次可撤销的删除：提示条上的「撤销」和 ⌘Z 都用它
+let lastUndo: { token: number; toastId: string | number } | null = null;
+async function undo(token: number) {
+	if (lastUndo?.token === token) {
+		toast.dismiss(lastUndo.toastId);
+		lastUndo = null;
+	}
+	try {
+		await api.undo(token);
+	} catch (e) {
+		toast.error(errorText(e));
+	}
+}
+/** 删除并弹出「已删除 · 撤销」提示条。 */
+async function removeWithUndo(label: string, remove: () => Promise<{ undo: number }>) {
+	try {
+		const { undo: token } = await remove();
+		const toastId = toast(label, { duration: 6000, action: { label: '撤销', onClick: () => undo(token) } });
+		lastUndo = { token, toastId };
+	} catch (e) {
+		toast.error(errorText(e));
+	}
+}
+const short = (text: string) => (text.length > 18 ? `${text.slice(0, 18)}…` : text);
 
 function InlineEdit({ value, placeholder, onDone }: { value: string; placeholder?: string; onDone: (next: string | null) => void }) {
 	const [text, setText] = useState(value);
@@ -122,7 +148,7 @@ function TodoRow({ todo, date, grouped, anim, onError }: { todo: Todo; date: str
 					{todo.tag && !grouped && <span className="tag">{todo.tag}</span>}
 					{todo.done && <span className="todo-time">{clock(todo.doneAt)}</span>}
 				</div>
-				<button className="icon-btn del" aria-label="删除这条待办" title="删除" onClick={() => run(api.removeTodo(date, todo.id))}>
+				<button className="icon-btn del" aria-label="删除这条待办" title="删除" onClick={() => removeWithUndo(`已删除「${short(todo.text)}」`, () => api.removeTodo(date, todo.id))}>
 					<IconTrash />
 				</button>
 			</div>
@@ -242,7 +268,7 @@ function GroupSection(props: { name: string; ids: number[]; done: Todo[]; byId: 
 						<IconPlus />
 					</button>
 					{name && (
-						<button className="icon-btn sm" aria-label={`删除分组「${name}」`} title="删除分组（里面的待办会移到未分组）" onClick={() => run(api.removeGroup(date, name))}>
+						<button className="icon-btn sm" aria-label={`删除分组「${name}」`} title="删除分组（里面的待办会移到未分组）" onClick={() => removeWithUndo(`已删除分组「${short(name)}」，里面的待办移到了未分组`, () => api.removeGroup(date, name))}>
 							<IconTrash />
 						</button>
 					)}
@@ -310,6 +336,18 @@ export function TodoView({ day, isToday }: { day: Day; isToday: boolean }) {
 		setAdding(null);
 		setCreating(false);
 	}, [day.date]);
+	// ⌘Z / Ctrl+Z：撤销最近一次删除（正在输入框里打字时不拦截，留给输入框自己的撤销）
+	useEffect(() => {
+		const onKey = (e: globalThis.KeyboardEvent) => {
+			if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== 'z' || !lastUndo) return;
+			const el = document.activeElement;
+			if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement | null)?.isContentEditable) return;
+			e.preventDefault();
+			undo(lastUndo.token);
+		};
+		window.addEventListener('keydown', onKey);
+		return () => window.removeEventListener('keydown', onKey);
+	}, []);
 	// 新数据到了，临时顺序就不再需要（拖动途中除外）
 	useEffect(() => {
 		if (!active) setOverride(null);

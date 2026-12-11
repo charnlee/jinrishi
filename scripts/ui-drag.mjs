@@ -47,6 +47,14 @@ app.whenReady().then(async () => {
 	// 某条待办（按文字找）的拖动手柄中心
 	const grip = (text) => js(`(() => { const row = [...document.querySelectorAll('.todo:not(.drag-card)')].find(r => r.querySelector('.todo-text')?.textContent === ${JSON.stringify(text)}); const b = row.querySelector('.grip').getBoundingClientRect(); return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }; })()`);
 	const rowBox = (text) => js(`(() => { const row = [...document.querySelectorAll('.todo:not(.drag-card)')].find(r => r.querySelector('.todo-text')?.textContent === ${JSON.stringify(text)}); const b = row.getBoundingClientRect(); return { x: Math.round(b.x + 60), top: Math.round(b.top), bottom: Math.round(b.bottom) }; })()`);
+	// 等到条件成立（最多 3 秒），而不是固定睡一段时间：动画和落库的耗时每次不一样
+	const until = async (check, what) => {
+		for (let i = 0; i < 60; i++) {
+			if (await check()) return;
+			await sleep(50);
+		}
+		throw new Error(`等待超时：${what}`);
+	};
 	const mouse = (type, x, y) => win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
 	const drag = async (from, to, name) => {
 		await mouse('mouseMove', from.x, from.y);
@@ -60,7 +68,8 @@ app.whenReady().then(async () => {
 		await sleep(250);
 		if (name) await shot(name);
 		await mouse('mouseUp', to.x, to.y);
-		await sleep(700);
+		await until(() => js(`!document.querySelector('.drag-card')`), '拖动卡片消失');
+		await sleep(400);
 	};
 	await sleep(800);
 	await shot('drag-0-before');
@@ -70,6 +79,7 @@ app.whenReady().then(async () => {
 		const a = await grip('修复导出页样式');
 		const b = await rowBox('更新接口文档');
 		await drag(a, { x: a.x, y: b.top + 4 }, 'drag-1-within');
+		await until(() => order('订单导出')[0] === '修复导出页样式', '同组排序落库').catch(() => {});
 		assert.deepEqual(order('订单导出'), ['修复导出页样式', '更新接口文档']);
 		console.log('✓ 同组内拖动排序已保存');
 	}
@@ -124,14 +134,53 @@ app.whenReady().then(async () => {
 	{
 		const first = order('订单导出')[0];
 		await js(`[...document.querySelectorAll('.todo')].find(r => r.querySelector('.todo-text')?.textContent === ${JSON.stringify(first)}).querySelector('.grip').focus()`);
-		for (const key of ['Space', 'Down', 'Space']) {
+		const press = (key) => {
 			win.webContents.sendInputEvent({ type: 'keyDown', keyCode: key });
 			win.webContents.sendInputEvent({ type: 'keyUp', keyCode: key });
-			await sleep(350);
-		}
-		await sleep(600);
+		};
+		await until(() => js(`document.activeElement?.classList.contains('grip')`), '手柄获得焦点');
+		press('Space');
+		await until(() => js(`Boolean(document.querySelector('.todo.is-dragging'))`), '键盘拿起');
+		await sleep(150);
+		press('Down');
+		await sleep(300);
+		press('Space');
+		await until(() => order('订单导出')[1] === first, '键盘排序落库').catch(() => {});
 		assert.equal(order('订单导出')[1], first, order('订单导出').join('、'));
 		console.log('✓ 键盘拖动排序');
+	}
+	// 8. 删除 → 提示条 → 点「撤销」放回原位
+	{
+		const rowDel = (text) => js(`[...document.querySelectorAll('.todo')].find(r => r.querySelector('.todo-text')?.textContent === ${JSON.stringify(text)}).querySelector('.del').click()`);
+		const before = saved().map((t) => t.id).join();
+		await rowDel('回复邮件');
+		await sleep(500);
+		assert.equal(saved().some((t) => t.text === '回复邮件'), false);
+		const label = await js(`document.querySelector('.toast')?.textContent || ''`);
+		assert.ok(label.includes('已删除「回复邮件」') && label.includes('撤销'), label);
+		await shot('toast-1-deleted');
+		await js(`document.querySelector('.toast-action').click()`);
+		await sleep(600);
+		assert.equal(saved().map((t) => t.id).join(), before);
+		console.log('✓ 删除后点「撤销」放回原位');
+		// ⌘Z 撤销
+		await rowDel('准备迭代复盘');
+		await sleep(400);
+		await js(`document.activeElement.blur()`);
+		win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'z', modifiers: ['meta'] });
+		win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'z', modifiers: ['meta'] });
+		await sleep(600);
+		assert.equal(saved().map((t) => t.id).join(), before);
+		console.log('✓ ⌘Z 撤销删除');
+		// 删除分组 → 撤销
+		const tags = saved().map((t) => t.tag).join();
+		await js(`document.querySelector('[aria-label="删除分组「订单导出」"]').click()`);
+		await sleep(500);
+		assert.equal(saved().some((t) => t.tag === '订单导出'), false);
+		await js(`document.querySelector('.toast-action').click()`);
+		await sleep(600);
+		assert.equal(saved().map((t) => t.tag).join(), tags);
+		console.log('✓ 删除分组后撤销');
 	}
 	await shot('drag-9-after');
 	if (process.env.DEBUG_LAYOUT) console.log(await js(`JSON.stringify([...document.querySelectorAll('.todo:not(.drag-card)')].map(r => ({ t: r.querySelector('.todo-text').textContent, h: Math.round(r.getBoundingClientRect().height), top: Math.round(r.getBoundingClientRect().top), wrap: r.parentElement.getAttribute('style'), body: r.closest('.tgroup-body')?.getAttribute('style') })), null, 1)`));

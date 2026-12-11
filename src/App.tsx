@@ -8,6 +8,7 @@ import { Calendar } from './Calendar';
 import { ReportView } from './ReportView';
 import { SettingsView } from './SettingsView';
 import { TodoView } from './TodoView';
+import { Toaster } from 'sonner';
 
 const TABS: { id: Tab; label: string }[] = [
 	{ id: 'todo', label: '待办' },
@@ -255,6 +256,8 @@ export function App() {
 				onClose={() => setChatOpen(false)}
 				onOpenSettings={openSettings}
 			/>
+			{/* 底部提示条：删除后可撤销等。样式用 .toast 系列类名，跟随主题 */}
+			<Toaster position="bottom-center" theme={settings.theme} offset={20} gap={8} visibleToasts={3} toastOptions={{ unstyled: true, classNames: { toast: 'toast', title: 'toast-title', actionButton: 'toast-action', error: 'toast-error' } }} />
 		</div>
 	);
 }

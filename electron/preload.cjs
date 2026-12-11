@@ -13,6 +13,7 @@ const INVOKE = new Set([
 	'todo:move',
 	'todo:update',
 	'todo:remove',
+	'undo:apply',
 	'quick:add',
 	'quick:hide',
 	'report:get',
