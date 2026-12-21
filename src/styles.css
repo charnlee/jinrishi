@@ -2991,3 +2991,52 @@ button.changes-row:hover {
 	background: var(--hover);
 	color: var(--fg);
 }
+
+/* ---- 命令行工具 ---- */
+/* 外部 Agent 加的待办：淡色小标签写着来源 */
+.tag.source {
+	color: var(--faint);
+	background: transparent;
+	border: 1px solid var(--line);
+	max-width: 120px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	display: inline-block;
+	line-height: 20px;
+}
+.cli-path code,
+.cli-notice code {
+	overflow-wrap: anywhere;
+}
+.cli-notice {
+	flex-basis: 100%;
+	min-width: 0;
+	max-width: 100%;
+	line-height: 1.6;
+}
+.cli-line {
+	margin-top: 8px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.cli-line code {
+	flex: 1;
+	min-width: 0;
+	overflow-x: auto;
+	white-space: nowrap;
+}
+.cli-guide {
+	flex-basis: 100%;
+	margin: 4px 0 0;
+	padding: 10px 12px;
+	max-height: 220px;
+	overflow: auto;
+	border-radius: 8px;
+	background: var(--hover);
+	font-size: 0.82em;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	color: var(--muted);
+}

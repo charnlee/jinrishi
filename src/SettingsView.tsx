@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, errorText, type BuiltinProvider, type ModelInfo, type Perm, type Provider, type ProviderModel, type Settings } from './api';
 import { IconClose } from './icons';
-import { AccountsSection, McpSection, PromptsSection } from './SettingsExtra';
+import { AccountsSection, CliSection, McpSection, PromptsSection } from './SettingsExtra';
 
 const API_TYPES = [
 	['openai-completions', 'OpenAI 兼容（Chat Completions）'],
@@ -404,6 +404,8 @@ export function SettingsView({ settings, models, shortcutOk, onChange, onModelsC
 			<McpSection perm={settings.perms.mcp} onPerm={(v) => onChange({ perms: { mcp: v } })} />
 
 			<PromptsSection prompts={settings.prompts || []} onChange={onChange} />
+
+			<CliSection />
 
 			<section>
 				<h2>外观</h2>

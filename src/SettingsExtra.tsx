@@ -1,6 +1,7 @@
-// 设置页里的三块：订阅账号登录、MCP 服务器、快捷指令（斜杠命令）。
+// 设置页里的几块：订阅账号登录、MCP 服务器、快捷指令（斜杠命令）、命令行工具。
 import { useEffect, useState } from 'react';
-import { api, errorText, type Account, type LoginEvent, type McpServer, type Perm, type PromptTemplate, type Settings } from './api';
+import { toast } from 'sonner';
+import { api, errorText, type Account, type CliInfo, type LoginEvent, type McpServer, type Perm, type PromptTemplate, type Settings } from './api';
 
 function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (next: boolean) => void }) {
 	return <button role="switch" aria-checked={checked} aria-label={label} className="switch" onClick={() => onChange(!checked)} />;
@@ -434,6 +435,84 @@ export function PromptsSection({ prompts, onChange }: { prompts: PromptTemplate[
 			</div>
 			{error && <div className="notice err" style={{ marginBottom: 10 }}>{error}</div>}
 			{editing !== null && <PromptEditor value={editing >= 0 ? prompts[editing] : { name: '', description: '', body: '' }} onSave={(p) => save(editing, p)} onCancel={() => setEditing(null)} />}
+		</section>
+	);
+}
+
+/** 命令行工具 jrs：让 Claude Code、Codex 等外部 Agent 记录和查看待办 */
+export function CliSection() {
+	const [info, setInfo] = useState<CliInfo | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState('');
+	useEffect(() => {
+		api.cliStatus().then(setInfo).catch(() => {});
+	}, []);
+	const act = async (fn: () => Promise<CliInfo>) => {
+		setBusy(true);
+		setError('');
+		try {
+			setInfo(await fn());
+		} catch (e) {
+			setError(errorText(e));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const copy = (text: string, what: string) => navigator.clipboard.writeText(text).then(() => toast.success(`已复制${what}`));
+	const pathLine = info ? `export PATH="${info.shownDir.replace(/^~(?=\/|$)/, '$HOME')}:$PATH"` : '';
+	return (
+		<section>
+			<h2>命令行工具</h2>
+			<p className="small muted section-note">
+				安装后可以在终端里用 <code>jrs</code> 查看和修改待办。Claude Code、Codex 这类能运行命令的 Agent 也能用它把做完的事、要做的事记进今日事；应用开着时列表会自动刷新。
+			</p>
+			<div className="group">
+				<div className="item">
+					<div className="label">
+						<div>jrs 命令</div>
+						<div className="small muted selectable cli-path">{info ? info.installed ? <>已安装到 <code>{info.shownFile}</code></> : info.foreign ? <><code>{info.shownFile}</code> 已有别的程序</> : '未安装' : '…'}</div>
+					</div>
+					<div className="ctls">
+						{info?.installed ? (
+							<button className="btn" disabled={busy} onClick={() => act(api.cliUninstall)}>
+								卸载
+							</button>
+						) : (
+							<button className="btn primary" disabled={busy || !info || info.foreign} onClick={() => act(api.cliInstall)}>
+								安装
+							</button>
+						)}
+					</div>
+					{error && <div className="notice err selectable" style={{ flexBasis: '100%' }}>{error}</div>}
+					{info?.installed && info.inPath === false && (
+						<div className="notice small selectable cli-notice">
+							<div>
+								终端还找不到 <code>{info.shownDir}</code>。把下面这行加到 <code>~/.zshrc</code>（用 bash 的加到 <code>~/.bashrc</code>），然后新开一个终端窗口：
+							</div>
+							<div className="cli-line">
+								<code className="mono">{pathLine}</code>
+								<button className="btn" onClick={() => copy(pathLine, '')}>
+									复制
+								</button>
+							</div>
+						</div>
+					)}
+				</div>
+				{info?.installed && (
+					<div className="item">
+						<div className="label">
+							<div>告诉 Agent 怎么用</div>
+							<div className="small muted">把这段说明贴进 Agent 的配置文件（比如 CLAUDE.md、AGENTS.md），它就会在做完事后记一笔</div>
+						</div>
+						<div className="ctls">
+							<button className="btn" onClick={() => copy(info.guide, '使用说明')}>
+								复制说明
+							</button>
+						</div>
+						<pre className="cli-guide selectable">{info.guide}</pre>
+					</div>
+				)}
+			</div>
 		</section>
 	);
 }

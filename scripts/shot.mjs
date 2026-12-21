@@ -12,6 +12,7 @@ fs.mkdirSync(out, { recursive: true });
 const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jinrishi-shot-'));
 process.env.JINRISHI_USER_DIR = userDir;
 process.env.JINRISHI_PLAIN_KEYS = '1'; // 截图不碰系统钥匙串
+process.env.JINRISHI_CLI_DIR = path.join(userDir, 'bin'); // 命令行工具装到临时目录，不碰 ~/.local/bin
 const fake = await startFakeModel();
 const demo = process.env.JINRISHI_DEMO === '1';
 
@@ -132,6 +133,22 @@ app.whenReady().then(async () => {
 		if (demo) return await demoFlow();
 		await sleep(800);
 		await shot('1-todo');
+		if (!demo) {
+			// 外部 Agent 用命令行加待办：应用开着时列表要自己刷新，并标出来源；用完删掉，不影响后面的场景
+			const { execFileSync } = await import('node:child_process');
+			const jrs = (...args) => execFileSync(process.execPath, [path.resolve('electron/cli.js'), ...args], { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+			jrs('add', '--done', '修复登录页白屏', '--tag', '订单导出', '--from', 'Claude Code');
+			jrs('add', '补充登录模块的单元测试', '--due', '周五', '--from', 'Codex');
+			let seen = false;
+			for (let i = 0; i < 30 && !(seen = await js(`document.body.innerText.includes('补充登录模块的单元测试')`)); i++) await sleep(100);
+			if (!seen) errors.push('命令行加的待办没有自动出现在列表里');
+			const chips = await js(`[...document.querySelectorAll('.tag.source')].map((e) => e.textContent).join('|')`);
+			if (chips !== 'Codex|Claude Code' && chips !== 'Claude Code|Codex') errors.push(`来源标签：${chips}`);
+			await shot('1e-cli-added');
+			jrs('rm', '修复登录页白屏', '补充登录模块的单元测试');
+			for (let i = 0; i < 30 && (await js(`document.body.innerText.includes('补充登录模块的单元测试')`)); i++) await sleep(100);
+			if (await js(`document.body.innerText.includes('补充登录模块的单元测试')`)) errors.push('命令行删除后列表没有刷新');
+		}
 		const enter_ = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
 		await js(`document.querySelector('[aria-label="折叠分组「团队」"]').click()`);
 		await click('.btn', '新建分组');
@@ -354,6 +371,23 @@ app.whenReady().then(async () => {
 		await sleep(200);
 		await shot('16-settings-mcp');
 		await click('.btn', '取消');
+		if (!demo) {
+			await js(`[...document.querySelectorAll('h2')].find((h) => h.textContent === '命令行工具')?.scrollIntoView({ block: 'start' })`);
+			await click('.btn', '安装');
+			for (let i = 0; i < 80 && !(await js(`Boolean(document.querySelector('.cli-guide'))`)); i++) await sleep(100);
+			const wrapper = path.join(userDir, 'bin', 'jrs');
+			if (!fs.existsSync(wrapper)) errors.push('点安装后没有生成 jrs');
+			else {
+				const { execFileSync } = await import('node:child_process');
+				const listed = JSON.parse(execFileSync(wrapper, ['list', '--json'], { encoding: 'utf8' }));
+				if (!listed.todos.length) errors.push('装好的 jrs 读不到待办');
+			}
+			await sleep(200);
+			await shot('16c-settings-cli');
+			await click('.btn', '卸载');
+			await sleep(300);
+			if (fs.existsSync(wrapper)) errors.push('卸载后 jrs 还在');
+		}
 		await js(`document.querySelector('.content').scrollTo({ top: 0, behavior: 'instant' })`);
 		await js(`(() => { const s = document.querySelector('[aria-label="选择要登录的服务"]'); return [...s.options].map((o) => o.textContent).join('、'); })()`).then((t) => console.log('可登录：', t));
 		await js(`document.querySelector('[aria-label="返回"]').click()`);

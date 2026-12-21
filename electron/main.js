@@ -1,9 +1,12 @@
 // Electron 主进程：窗口、全局快捷键，以及界面与数据层 / AI 内核之间的 IPC。
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, Notification, safeStorage, shell } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from './agent.js';
 import { readAttachment } from './attachments.js';
+import { AGENT_GUIDE } from './cli.js';
+import { cliStatus, dirInShellPath, installCli, refreshCli, uninstallCli } from './cli-install.js';
 import { copyData, countData, isDate, migrateUserDir, SettingsStore, Store, today } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -130,6 +133,37 @@ const assertType = (type) => {
 	if (type !== 'daily' && type !== 'weekly') throw new Error('报告类型不对');
 	return type;
 };
+
+/** 命令行脚本里要写的路径：应用自带的 Electron 和 cli.js */
+const cliOpts = () => ({ exe: app.getPath('exe'), cli: path.join(here, 'cli.js'), userDir: process.env.JINRISHI_USER_DIR ? app.getPath('userData') : '' });
+
+/**
+ * 监听数据目录：命令行、同步盘等外部程序改了待办文件时通知界面刷新。
+ * 本进程自己写的文件不重复通知（界面那边已经在 IPC 调用后刷新过了）。
+ */
+let dataWatcher = null;
+function watchData() {
+	dataWatcher?.close();
+	dataWatcher = null;
+	const dir = path.join(settings.get().dataDir, 'days');
+	const pending = new Set();
+	let timer = null;
+	try {
+		fs.mkdirSync(dir, { recursive: true });
+		dataWatcher = fs.watch(dir, (_event, name) => {
+			if (!name || !/^\d{4}-\d{2}-\d{2}\.json$/.test(name) || store.isOwnWrite(path.join(dir, name))) return;
+			pending.add(name.slice(0, 10));
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				for (const date of pending) broadcast('data:changed', { date });
+				pending.clear();
+			}, 150);
+		});
+		dataWatcher.on('error', () => {});
+	} catch (e) {
+		console.error('监听数据目录失败：', e);
+	}
+}
 
 function registerIpc() {
 	const handle = (channel, fn) => ipcMain.handle(channel, (_event, ...args) => fn(...args));
@@ -274,7 +308,10 @@ function registerIpc() {
 		const next = settings.update(patch);
 		applySettings(next, prev);
 		broadcast('settings:changed', next);
-		if (prev.dataDir !== next.dataDir) changed();
+		if (prev.dataDir !== next.dataDir) {
+			watchData();
+			changed();
+		}
 		return { settings: next, shortcutOk: !next.quickAddShortcut || globalShortcut.isRegistered(next.quickAddShortcut) };
 	};
 	handle('settings:update', updateSettings);
@@ -316,6 +353,12 @@ function registerIpc() {
 		return result.canceled ? null : result.filePaths[0];
 	});
 	handle('shell:openDataDir', () => shell.openPath(settings.get().dataDir));
+
+	// 命令行工具
+	const cliInfo = async (s) => ({ ...s, guide: AGENT_GUIDE, inPath: s.installed ? await dirInShellPath(s.dir) : null });
+	handle('cli:status', () => cliInfo(cliStatus(cliOpts())));
+	handle('cli:install', () => cliInfo(installCli(cliOpts())));
+	handle('cli:uninstall', () => cliInfo(uninstallCli(cliOpts())));
 }
 
 /** 「写文档 #订单导出」→ { text: '写文档', tag: '订单导出' } */
@@ -360,6 +403,14 @@ else {
 			},
 		});
 		registerIpc();
+		watchData();
+		// 只有正式安装的应用才自动更新脚本里的路径；开发、测试时（未打包或用了临时数据目录）不碰用户装好的 jrs，
+		// 除非测试明确指定了安装位置
+		try {
+			if (process.env.JINRISHI_CLI_DIR || (app.isPackaged && !process.env.JINRISHI_USER_DIR)) refreshCli(cliOpts());
+		} catch (e) {
+			console.error('更新命令行工具失败：', e);
+		}
 		applySettings(settings.get());
 		createMainWindow();
 		app.on('activate', () => {

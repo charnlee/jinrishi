@@ -6,6 +6,9 @@ import path from 'node:path';
 import { Agent } from '../electron/agent.js';
 import { startFakeModel } from './fake-model.mjs';
 import { parseDue } from '../electron/due.js';
+import { execFileSync } from 'node:child_process';
+import { run as cli } from '../electron/cli.js';
+import { cliStatus, installCli, refreshCli, uninstallCli } from '../electron/cli-install.js';
 import { SettingsStore, Store, today, addDays, copyData, countData, migrateUserDir, isDate } from '../electron/store.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jinrishi-smoke-'));
@@ -704,6 +707,101 @@ try {
 	assert.deepEqual(fs.readFileSync(path.join(to, 'days', `${today()}.json`)), fs.readFileSync(path.join(from, 'days', `${today()}.json`)));
 	assert.throws(() => copyData(from, to));
 	step(`更换数据目录：复制 ${n} 个文件，原目录保留，不覆盖已有数据`);
+
+	// ---- 命令行 jrs ----
+	{
+		const env = { JINRISHI_USER_DIR: root };
+		const D = addDays(today(), 40);
+		const jrs = (...args) => cli(args, { env });
+		const ok = (...args) => {
+			const r = jrs(...args);
+			assert.equal(r.code, 0, `jrs ${args.join(' ')} → ${r.err}`);
+			return args.includes('--json') ? JSON.parse(r.out) : r.out;
+		};
+		const a = ok('add', '-d', D, '补充单元测试 #开发', '--json').added[0];
+		assert.deepEqual([a.text, a.tag, a.done, a.source], ['补充单元测试', '开发', false, 'CLI']);
+		const b = ok('add', '-d', D, '--done', '修复登录页白屏', '--from', 'Claude Code', '--note', '原因：缓存\n已加测试', '--json').added[0];
+		assert.deepEqual([b.done, b.source, b.note], [true, 'Claude Code', '原因：缓存\n已加测试']);
+		assert.ok(b.doneAt);
+		// 和应用共用数据：应用这边马上能看到
+		assert.equal(store.getDay(D).todos.find((t) => t.id === b.id).source, 'Claude Code');
+		// 内容里写截止日会识别；--due 用说法
+		const c = ok('add', '-d', D, '周五前交季度总结', '--json').added[0];
+		assert.equal(c.text, '交季度总结');
+		assert.ok(isDate(c.due));
+		assert.equal(ok('edit', '-d', D, String(c.id), '--due', '2027-01-08', '--json').edit[0].due, '2027-01-08');
+		assert.equal(ok('edit', '-d', D, String(c.id), '--no-due', '--json').edit[0].due, '');
+		// 从标准输入批量添加，去掉列表符号
+		const many = cli(['add', '-d', D, '--tag', '文档'], { env, stdin: '- 整理接口文档\n- [ ] 约设计评审\n\n2. 看性能报告\n' });
+		assert.equal(many.code, 0, many.err);
+		const list = ok('list', '-d', D, '--tag', '文档', '--json');
+		assert.deepEqual(list.todos.map((t) => t.text).sort(), ['整理接口文档', '看性能报告', '约设计评审'].sort());
+		// 用内容找待办；有歧义要报错，不能乱改
+		assert.equal(ok('done', '-d', D, '单元测试', '--json').done[0].done, true);
+		const amb = jrs('done', '-d', D, '整理接口文档', '约设计');
+		assert.equal(amb.code, 0, amb.err);
+		const noMatch = jrs('done', '-d', D, '不存在的事', '#9999');
+		assert.equal(noMatch.code, 1);
+		ok('add', '-d', D, '评审 A');
+		ok('add', '-d', D, '评审 B');
+		const two = jrs('rm', '-d', D, '评审');
+		assert.equal(two.code, 1);
+		assert.match(two.err, /对应了 3 条待办，请改用编号/);
+		// 有一个找不到就什么都不改
+		const before = store.snapshotDay(D);
+		assert.equal(jrs('rm', '-d', D, '评审 A', '没有这条').code, 1);
+		assert.equal(store.snapshotDay(D), before);
+		assert.equal(ok('rm', '-d', D, '评审 A', '--json').rm[0].text, '评审 A');
+		assert.equal(ok('undone', '-d', D, '#' + a.id, '--json').undone[0].done, false);
+		// 用法错误退出码 2，JSON 模式下也输出错误
+		assert.equal(jrs('foo').code, 2);
+		assert.equal(jrs('list', '--bad').code, 2);
+		assert.equal(jrs('add', '-d', '下辈子', 'x').code, 2);
+		assert.equal(JSON.parse(jrs('done', '-d', D, '9999', '--json').out).error.includes('9999'), true);
+		assert.ok(ok('deadlines').length > 0);
+		assert.match(ok('help'), /jrs add/);
+		assert.match(ok('guide'), /jrs add --done/);
+		// 文字输出
+		assert.match(ok('list', '-d', D), /\[x\] 修复登录页白屏/);
+
+		// 安装脚本：放进临时目录，用 node 代替 Electron 真正运行一次
+		const bin = path.join(root, 'bin');
+		const opts = { dir: bin, exe: process.execPath, cli: path.resolve('electron/cli.js'), userDir: root };
+		assert.equal(cliStatus(opts).installed, false);
+		const st = installCli(opts);
+		assert.ok(st.installed && st.current);
+		const out = execFileSync(st.file, ['list', '-d', D, '--json'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: os.homedir() } });
+		assert.ok(JSON.parse(out).todos.some((t) => t.text === '修复登录页白屏'));
+		// 应用换了位置：启动时自动改路径；没装过的不会被装上
+		refreshCli({ ...opts, cli: path.resolve('electron/./cli.js') + '' });
+		refreshCli({ ...opts, exe: '/Applications/新位置/今日事' });
+		assert.match(fs.readFileSync(st.file, 'utf8'), /新位置/);
+		const ghost = path.join(root, 'bin2');
+		refreshCli({ ...opts, dir: ghost });
+		assert.equal(fs.existsSync(ghost), false);
+		// 找不到应用时给出提示
+		let msg = '';
+		try {
+			execFileSync(st.file, ['list'], { encoding: 'utf8', stdio: 'pipe' });
+		} catch (e) {
+			msg = String(e.stderr);
+		}
+		assert.match(msg, /找不到今日事/);
+		// 别人的同名程序不覆盖、不删除
+		uninstallCli(opts);
+		assert.equal(fs.existsSync(st.file), false);
+		fs.writeFileSync(st.file, '#!/bin/sh\necho other\n');
+		assert.throws(() => installCli(opts), /别的程序/);
+		uninstallCli(opts);
+		assert.equal(fs.readFileSync(st.file, 'utf8'), '#!/bin/sh\necho other\n');
+		// 本进程写的文件能认出来，外部改过就不算
+		const f = store.dayFile(D);
+		store.mutate(D, () => {});
+		assert.equal(store.isOwnWrite(f), true);
+		ok('add', '-d', D, '外部加的');
+		assert.equal(store.isOwnWrite(f), false);
+		step('命令行 jrs：增删改查、批量添加、按内容找待办、错误码、安装脚本、识别外部改动');
+	}
 
 	// 出错路径
 	await agent.saveProvider({ id: 'broken', name: '坏服务', baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', apiKey: 'x', models: [{ id: 'm' }] });

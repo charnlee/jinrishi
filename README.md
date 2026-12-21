@@ -46,6 +46,23 @@
 
 ![对话助手的回复](docs/screenshots/chat-markdown.png)
 
+### 命令行：让别的 Agent 也能记待办
+
+在「设置 › 命令行工具」里点「安装」，就能在终端里用 `jrs` 查看和修改待办。Claude Code、Codex 这类能运行命令的 Agent 也可以用它，把做完的事、发现要做的事记进今日事。应用开着时，列表会自动刷新。
+
+```sh
+jrs add --done "修复登录页白屏" --tag 开发 --from "Claude Code"   # 记一件做完的事
+jrs add "补充登录模块的单元测试" --due 周五                         # 记一条待办，带截止日期
+jrs list --open --json                                             # 查看今天没做完的
+jrs done 3                                                         # 按编号完成（也可以写内容里的一段文字）
+jrs help                                                           # 全部用法
+```
+
+- 不用打开应用也能用，规则和界面里一样：截止日期识别、分组、顺延都相同
+- Agent 加的待办旁边会标出来源，比如「Claude Code」
+- 设置页里有一段现成的说明，复制后贴进 Agent 的配置文件（比如 `CLAUDE.md`、`AGENTS.md`），它就知道什么时候该记一笔
+- 命令会装到 `~/.local/bin/jrs`，不需要管理员密码。如果终端提示找不到，设置页会告诉你怎么把这个目录加进 PATH
+
 ### 浅色与深色
 
 | 深色主题 | 设置 |
@@ -117,7 +134,8 @@ npm run dist   # 安装包（macOS 为 dmg）
 
 ## 接下来
 
-- [ ] 让其他 Agent 接入（MCP 等方式）：在别处干活的 Agent 可以主动把待办和完成的工作记进来
+- [x] 让其他 Agent 接入：命令行 `jrs`
+- [ ] MCP 服务，方便不能运行命令的客户端接入
 - [ ] 菜单栏常驻，需要时才打开主界面
 - [ ] 代码签名，以及 Intel Mac、Windows、Linux 的安装包
 

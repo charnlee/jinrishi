@@ -12,6 +12,22 @@ export interface Todo {
 	carried: number;
 	/** 截止日期 YYYY-MM-DD，没有就不出现 */
 	due?: string;
+	/** 由谁添加（命令行、外部 Agent），应用里自己加的没有 */
+	source?: string;
+}
+export interface CliInfo {
+	file: string;
+	dir: string;
+	/** 用 ~ 表示主目录的写法，给人看 */
+	shownFile: string;
+	shownDir: string;
+	installed: boolean;
+	/** 那个位置已经有别的同名程序 */
+	foreign: boolean;
+	/** 在终端里能不能直接敲 jrs；null 表示没查出来 */
+	inPath: boolean | null;
+	/** 给外部 Agent 的使用说明 */
+	guide: string;
 }
 export interface Day {
 	date: string;
@@ -238,6 +254,9 @@ export const api = {
 	pickDir: (): Promise<string | null> => bridge.invoke('dialog:pickDir'),
 	changeDataDir: (): Promise<{ changed: boolean; copied?: number; from?: string }> => bridge.invoke('data:changeDir'),
 	openDataDir: (): Promise<void> => bridge.invoke('shell:openDataDir'),
+	cliStatus: (): Promise<CliInfo> => bridge.invoke('cli:status'),
+	cliInstall: (): Promise<CliInfo> => bridge.invoke('cli:install'),
+	cliUninstall: (): Promise<CliInfo> => bridge.invoke('cli:uninstall'),
 	on: <T,>(channel: 'data:changed' | 'report:event' | 'chat:event' | 'app:navigate' | 'settings:changed' | 'login:event' | 'app:openChat', listener: (payload: T) => void) => bridge.on(channel, listener),
 };
 

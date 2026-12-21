@@ -178,6 +178,8 @@ export class Store {
 	/** @param {() => typeof DEFAULT_SETTINGS} getSettings */
 	constructor(getSettings) {
 		this.getSettings = getSettings;
+		/** 本进程写过的文件 → 写完时的修改时间；应用据此分辨「自己写的」和「命令行等外部改动」 */
+		this.ownWrites = new Map();
 	}
 	get dir() {
 		return this.getSettings().dataDir;
@@ -206,7 +208,21 @@ export class Store {
 		return day && Array.isArray(day.todos) ? day : null;
 	}
 	saveDay(day) {
-		writeFileAtomic(this.dayFile(day.date), JSON.stringify(day, null, 2));
+		const file = this.dayFile(day.date);
+		writeFileAtomic(file, JSON.stringify(day, null, 2));
+		try {
+			this.ownWrites.delete(file);
+			this.ownWrites.set(file, fs.statSync(file).mtimeMs);
+			if (this.ownWrites.size > 50) this.ownWrites.delete(this.ownWrites.keys().next().value);
+		} catch {}
+	}
+	/** 文件现在的内容是不是本进程最后写进去的（之后没有被别的程序改过） */
+	isOwnWrite(file) {
+		try {
+			return this.ownWrites.get(file) === fs.statSync(file).mtimeMs;
+		} catch {
+			return false;
+		}
 	}
 	/**
 	 * 读取某天的原始数据。还没有文件时：今天及以后的日子沿用上一个有记录日子的分组；
@@ -320,13 +336,15 @@ export class Store {
 	 * due 省略时从内容里识别（「周五前提交报销单」）；传 '' 表示没有截止日。
 	 * 相对说法按「今天」和待办所在那天里较晚的一天来算。
 	 */
-	addTodo(date, { text, tag = '', due }) {
+	addTodo(date, { text, tag = '', due, note = '', done = false, source = '' }) {
 		let clean = String(text || '').trim();
 		if (!clean) throw new Error('待办内容不能为空');
 		if (due === undefined) ({ text: clean, due } = parseDue(clean, date > today() ? date : today()));
 		due = checkDue(due);
 		return this.mutate(date, (day) => {
-			const todo = { id: day.nextId++, text: clean, tag: String(tag || '').trim(), done: false, note: '', createdAt: new Date().toISOString(), doneAt: '', ...(due ? { due } : {}) };
+			const now = new Date().toISOString();
+			const from = String(source || '').trim().slice(0, 40);
+			const todo = { id: day.nextId++, text: clean, tag: String(tag || '').trim(), done: Boolean(done), note: String(note || '').trim(), createdAt: now, doneAt: done ? now : '', ...(due ? { due } : {}), ...(from ? { source: from } : {}) };
 			day.todos.unshift(todo);
 			return todo;
 		});

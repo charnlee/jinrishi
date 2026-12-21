@@ -195,6 +195,11 @@ function TodoRow({ todo, date, grouped, anim, onError }: { todo: Todo; date: str
 							添加备注
 						</button>
 					)}
+					{todo.source && (
+						<span className="tag source" title={`由 ${todo.source} 通过命令行添加`}>
+							{todo.source}
+						</span>
+					)}
 					{todo.carriedTo && <span className="tag carried">已顺延</span>}
 					{/* 有截止日时只看离截止还有几天，不再提顺延了几天 */}
 					{!todo.done && todo.carried > 0 && !todo.due && <span className="tag carried">顺延 {todo.carried} 天</span>}

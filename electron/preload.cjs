@@ -49,6 +49,9 @@ const INVOKE = new Set([
 	'dialog:pickDir',
 	'data:changeDir',
 	'shell:openDataDir',
+	'cli:status',
+	'cli:install',
+	'cli:uninstall',
 ]);
 const EVENTS = new Set(['data:changed', 'report:event', 'chat:event', 'app:navigate', 'settings:changed', 'login:event', 'app:openChat']);
 
